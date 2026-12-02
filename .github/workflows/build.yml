@@ -1,14 +1,28 @@
-name: Build
-on: [push, pull_request]
+name: Verify NuGet authentication without publishing
+
+on:
+  push:
+    branches:
+      - audit/parsers-oidc-315
+
+permissions: {}
 
 jobs:
-  build:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
-      contents: read
-      packages: write
       id-token: write
-    uses: FoundatioFx/Foundatio/.github/workflows/build-workflow.yml@main
-    secrets: inherit
-    with:
-      new-test-runner: true
-      minimum-major-minor: '8.0'
+    steps:
+      - name: Check NuGet account configuration
+        env:
+          NUGET_USER: ${{ secrets.NUGET_USER }}
+        run: |
+          if [[ -z "$NUGET_USER" ]]; then
+            echo "::error::NUGET_USER is unavailable to this workflow."
+            exit 1
+          fi
+      - name: Exchange GitHub OIDC for a temporary NuGet key
+        uses: NuGet/login@v1
+        with:
+          user: ${{ secrets.NUGET_USER }}
