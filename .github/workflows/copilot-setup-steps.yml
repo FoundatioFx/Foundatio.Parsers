@@ -23,8 +23,10 @@ jobs:
     - name: Verify exact commit and create runner-local test tag
       env:
         EXPECTED_COMMIT: "${{ inputs.commit }}"
+        ROLLOUT_ENABLED: "${{ vars.PARSERS_NUGET_TRUSTED_PUBLISHING == 'true' }}"
       run: |
         test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+        test "$ROLLOUT_ENABLED" = false
         git log -1 --format='%H %s'
         git tag v8.0.3-ci.0
     - uses: actions/setup-dotnet@v5
