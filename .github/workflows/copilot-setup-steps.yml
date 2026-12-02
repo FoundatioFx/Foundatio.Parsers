@@ -1,28 +1,92 @@
-name: "Copilot Setup"
-
-on:
+---
+name: Verify parser release artifacts without publishing
+run-name: Validate release artifacts for ${{ inputs.commit }}
+'on':
   workflow_dispatch:
-  push:
-    paths:
-      - .github/workflows/copilot-setup-steps.yml
-  pull_request:
-    paths:
-      - .github/workflows/copilot-setup-steps.yml
-
+    inputs:
+      commit:
+        description: Exact parser release workflow commit
+        required: true
+        type: string
+permissions: {}
 jobs:
-  copilot-setup-steps:
+  build-release:
     runs-on: ubuntu-latest
-
     permissions:
       contents: read
-
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+        ref: "${{ inputs.commit }}"
+    - name: Verify exact commit and create runner-local test tag
+      env:
+        EXPECTED_COMMIT: "${{ inputs.commit }}"
+      run: |
+        test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+        git log -1 --format='%H %s'
+        git tag v8.0.3-ci.0
+    - uses: actions/setup-dotnet@v5
+      with:
+        dotnet-version: |
+          10.0.x
+          11.0.x
+    - name: Build
+      run: dotnet build Foundatio.Parsers.slnx --configuration Release
+    - name: Start test services
+      run: docker compose up --detach elasticsearch sqlserver
+    - name: Run tests
+      run: dotnet test --solution Foundatio.Parsers.slnx --configuration Release --no-build
+        --report-github
+    - name: Pack
+      run: dotnet pack Foundatio.Parsers.slnx --configuration Release --no-build
+    - uses: actions/upload-artifact@v7
+      with:
+        name: nuget-packages
+        path: artifacts/*.nupkg
+        if-no-files-found: error
+        overwrite: true
+    timeout-minutes: 30
+  verify-release-artifacts:
+    needs: build-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/setup-dotnet@v5
+      with:
+        dotnet-version: 10.0.x
+    - uses: actions/download-artifact@v8
+      with:
+        name: nuget-packages
+        path: packages
+    - name: Verify downloaded packages and exercise the push command against a local
+        feed
+      env:
+        EXPECTED_COMMIT: "${{ inputs.commit }}"
+      run: |
+        python3 - <<'PY'
+        import os
+        import pathlib
+        import zipfile
+        import xml.etree.ElementTree as ET
 
-      - name: Setup .NET Core
-        uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: |
-            10.0.x
-            11.0.x
+        expected = {f'Foundatio.Parsers.{part}' for part in ('LuceneQueries', 'ElasticQueries', 'SqlQueries')}
+        actual = set()
+        for package in pathlib.Path('packages').glob('*.nupkg'):
+            with zipfile.ZipFile(package) as archive:
+                metadata = ET.fromstring(archive.read(next(n for n in archive.namelist() if n.endswith('.nuspec'))))
+                package_id = metadata.findtext('.//{*}id')
+                version = metadata.findtext('.//{*}version')
+                repository = metadata.find('.//{*}repository')
+                assert repository.get('commit') == os.environ['EXPECTED_COMMIT'], (package, repository.attrib)
+                assert version == '8.0.3-ci.0', (package, version)
+                for target in ('net10.0', 'net11.0'):
+                    assert f'lib/{target}/{package_id}.dll' in archive.namelist(), (package, target)
+                actual.add(package_id)
+                print(package_id, version, repository.get('commit'))
+        assert actual == expected, (actual, expected)
+        PY
+        mkdir local-feed
+        dotnet nuget push 'packages/*.nupkg' --source "$PWD/local-feed"
+        test "$(find local-feed -name '*.nupkg' | wc -l)" -eq 3
