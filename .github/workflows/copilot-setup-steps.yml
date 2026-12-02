@@ -1,28 +1,43 @@
-name: "Copilot Setup"
+name: Parser validation without publishing
+run-name: Validate parser commit ${{ inputs.commit }}
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - .github/workflows/copilot-setup-steps.yml
-  pull_request:
-    paths:
-      - .github/workflows/copilot-setup-steps.yml
+    inputs:
+      commit:
+        description: Exact parser commit to build and test
+        required: true
+        type: string
+
+permissions:
+  contents: read
 
 jobs:
-  copilot-setup-steps:
+  validate:
     runs-on: ubuntu-latest
-
-    permissions:
-      contents: read
-
+    timeout-minutes: 30
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Setup .NET Core
-        uses: actions/setup-dotnet@v5
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - name: Verify exact commit
+        env:
+          EXPECTED_COMMIT: ${{ inputs.commit }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+          git log -1 --format='%H %s'
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: |
             10.0.x
             11.0.x
+      - name: Build
+        run: dotnet build Foundatio.Parsers.slnx --configuration Release
+      - name: Start Elasticsearch and SQL Server
+        run: docker compose up --detach elasticsearch sqlserver
+      - name: Test
+        run: dotnet test --solution Foundatio.Parsers.slnx --configuration Release --no-build --report-github
+      - name: Service logs on failure
+        if: failure()
+        run: docker compose logs --tail 80 elasticsearch sqlserver
