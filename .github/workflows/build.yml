@@ -1,6 +1,7 @@
 name: Verify NuGet authentication without publishing
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - audit/parsers-oidc-315
