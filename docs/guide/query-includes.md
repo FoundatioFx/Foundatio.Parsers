@@ -19,6 +19,8 @@ Include a stored query using the `@include:` prefix:
 @include:name
 ```
 
+Inside `terms:(...)` and `tophits:(...)`, `@include` is a modifier for the aggregation. For example, `terms:(status @include:active)` limits the buckets to the term `active`, even when the request has a named include resolver.
+
 ### Simple Example
 
 ```csharp

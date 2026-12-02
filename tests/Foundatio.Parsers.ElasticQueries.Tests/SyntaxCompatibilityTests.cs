@@ -544,6 +544,59 @@ public class SyntaxCompatibilityTests : TestWithLoggingBase
         Assert.NotNull(terms.Aggregations!["max_price"].Max);
     }
 
+    [Fact]
+    public async Task BuildAggregationsAsync_WithLiteralTermsInclude_PreservesIt()
+    {
+        // Arrange
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseIncludes(_ => "max:price"));
+        var context = new ElasticQueryVisitorContext().SetIncludeResolver(_ => Task.FromResult<string?>(null));
+
+        // Act
+        var aggregations = await parser.BuildAggregationsAsync("terms:(status @include:active)", context);
+
+        // Assert
+        Assert.NotNull(aggregations);
+        var include = aggregations.ToDictionary()["terms_status"].Terms?.Include;
+        Assert.NotNull(include?.Values);
+        Assert.Equal("active", Assert.Single(include.Values));
+        Assert.Empty(context.GetValidationResult().ReferencedIncludes);
+    }
+
+    [Fact]
+    public async Task BuildQueryAsync_WithRequestIncludeResolver_UsesItsFragment()
+    {
+        // Arrange
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseMappings(_resolver)
+            .UseIncludes(_ => "keyword:archived"));
+        var context = new ElasticQueryVisitorContext { UseScoring = true };
+        context.SetIncludeResolver(_ => Task.FromResult<string?>("keyword:active"));
+
+        // Act
+        var query = await parser.BuildQueryAsync("@include:status", context);
+
+        // Assert
+        Assert.NotNull(query.Term);
+        Assert.Equal(new Field("keyword"), query.Term.Field);
+        Assert.Equal(FieldValue.String("active"), query.Term.Value);
+    }
+
+    [Fact]
+    public async Task BuildAggregationsAsync_WithNamedIncludeInDateHistogram_AddsSavedMetric()
+    {
+        // Arrange
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseIncludes(_ => "max:price", priority: -1));
+        var context = new ElasticQueryVisitorContext().SetIncludeResolver(_ => Task.FromResult<string?>("max:price"));
+
+        // Act
+        var aggregations = await parser.BuildAggregationsAsync("date:(created @include:metrics)", context);
+
+        // Assert
+        Assert.NotNull(aggregations);
+        var histogram = aggregations.ToDictionary()["date_created"];
+        Assert.NotNull(histogram.Aggregations);
+        Assert.NotNull(histogram.Aggregations["max_price"].Max);
+    }
+
     [Theory]
     [InlineData("terms:(!category)", "!", "category")]
     [InlineData("terms:(NOT category)", "NOT", "category")]

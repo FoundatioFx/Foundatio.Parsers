@@ -444,12 +444,20 @@ public class AggregationParserTests : ElasticsearchTestBase
     [Fact]
     public async Task ProcessTermAggregationsWithRegex()
     {
+        // Arrange
         string index = await CreateRandomIndexAsync<MyType>();
-        await Client.IndexManyAsync([new MyType { Field1 = "value1" }], index, TestCancellationToken);
+        await Client.IndexManyAsync([
+            new MyType { Field1 = "Baker" },
+            new MyType { Field1 = "Blocked" },
+            new MyType { Field1 = "Alpha" }
+        ], index, TestCancellationToken);
         await Client.Indices.RefreshAsync(index, cancellationToken: TestCancellationToken);
 
-        var processor = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseMappings(Client, index));
-        var aggregations = await processor.BuildAggregationsAsync("terms:(field1 @exclude:/A.*/ @include:/B.*/)");
+        var processor = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseMappings(Client, index).UseIncludes(_ => "max:field4"));
+        var context = new ElasticQueryVisitorContext().SetIncludeResolver(_ => Task.FromResult<string?>(null));
+
+        // Act
+        var aggregations = await processor.BuildAggregationsAsync("terms:(field1 @exclude:/Block.*/ @include:/B.*/)", context);
 
         var actualResponse = await Client.SearchAsync<MyType>(d => d.Indices(index).Aggregations(aggregations), TestCancellationToken);
         string actualRequest = actualResponse.GetRequest();
@@ -460,13 +468,17 @@ public class AggregationParserTests : ElasticsearchTestBase
                 .Terms(t => t
                     .Field("field1.keyword")
                     .Include(new TermsInclude("B.*"))
-                    .Exclude(new TermsExclude("A.*")))
+                    .Exclude(new TermsExclude("Block.*")))
                 .Meta(m => m.Add("@field_type", "keyword")))), TestCancellationToken);
         string expectedRequest = expectedResponse.GetRequest();
         _logger.LogInformation("Expected: {Request}", expectedRequest);
 
+        // Assert
         Assert.Equal(expectedRequest, actualRequest);
         Assert.Equal(expectedResponse.Total, actualResponse.Total);
+        Assert.True(actualResponse.IsValidResponse);
+        var bucket = Assert.Single(actualResponse.Aggregations!.GetStringTerms("terms_field1")!.Buckets);
+        Assert.Equal(FieldValue.String("Baker"), bucket.Key);
     }
 
     [Fact]
@@ -503,8 +515,10 @@ public class AggregationParserTests : ElasticsearchTestBase
         await Client.IndexManyAsync([new MyType { Field1 = "value1" }], index, TestCancellationToken);
         await Client.Indices.RefreshAsync(index, cancellationToken: TestCancellationToken);
 
-        var processor = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseMappings(Client, index));
-        var aggregations = await processor.BuildAggregationsAsync("terms:(field1~1000^2 tophits:(_~1000 @include:myinclude))");
+        var processor = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseMappings(Client, index)
+            .UseIncludes(_ => "max:field4", priority: -1));
+        var context = new ElasticQueryVisitorContext().SetIncludeResolver(_ => Task.FromResult<string?>(null));
+        var aggregations = await processor.BuildAggregationsAsync("terms:(field1~1000^2 tophits:(_~1000 @include:myinclude))", context);
 
         var actualResponse = await Client.SearchAsync<MyType>(d => d.Indices(index).Aggregations(aggregations), TestCancellationToken);
         string actualRequest = actualResponse.GetRequest();
