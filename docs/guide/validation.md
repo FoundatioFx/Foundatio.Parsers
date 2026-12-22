@@ -55,6 +55,7 @@ var options = new QueryValidationOptions
     AllowLeadingWildcards = false,
     AllowUnresolvedFields = false,
     AllowUnresolvedIncludes = false,
+    AllowedMaxClauseCount = 500,
     AllowedMaxNodeDepth = 10,
     AllowedOperations = { "terms", "date", "min", "max" },
     RestrictedOperations = { "tophits" }
@@ -72,6 +73,7 @@ var result = await QueryValidator.ValidateQueryAsync(query, options);
 | `AllowLeadingWildcards` | `bool` | `true` | Allow `*value` wildcards |
 | `AllowUnresolvedFields` | `bool` | `true` | Allow fields not in mapping |
 | `AllowUnresolvedIncludes` | `bool` | `false` | Allow includes that don't resolve |
+| `AllowedMaxClauseCount` | `int` | `0` (unlimited) | Maximum number of clauses (terms, ranges, exists and missing checks), including clauses added by includes |
 | `AllowedMaxNodeDepth` | `int` | `0` (unlimited) | Maximum query nesting depth |
 | `AllowedOperations` | `HashSet<string>` | Empty (all allowed) | Whitelist of aggregation operations |
 | `RestrictedOperations` | `HashSet<string>` | Empty | Blacklist of aggregation operations |
@@ -180,6 +182,26 @@ result = await QueryValidator.ValidateQueryAsync(
     "((((((a:1 AND b:2))))))", options);
 // result.IsValid == false
 ```
+
+Every visitor walks the query tree recursively, so each level of parentheses uses more of the call stack. The depth limit is checked by walking the tree without recursion before any other visitor runs, so a query that is nested too deeply is rejected instead of exhausting the stack. Exhausting the stack ends the process and cannot be caught.
+
+## Clause Restrictions
+
+Limit the number of clauses in a query. Each term, range, exists check and missing check is one clause, and the clauses that an `@include` adds count towards the same limit:
+
+```csharp
+var parser = new ElasticQueryParser(c => c
+    .SetValidationOptions(new QueryValidationOptions { AllowedMaxClauseCount = 500 }));
+
+// Throws QueryValidationException: Query has a clause count 1000 greater than the allowed maximum 500.
+await parser.BuildQueryAsync($"id:({String.Join(" OR ", ids)})");
+```
+
+Like the depth limit, the clause limit is checked before any other visitor runs. The number of clauses is available from `QueryValidationResult.ClauseCount` when either limit is set.
+
+A list such as `id:(a OR b OR c ...)` is parsed into a tree with one level per clause, and the depth limit only counts parentheses, so it does not catch a long list. Set `AllowedMaxClauseCount` when queries come from untrusted input.
+
+For a long list of values on one field, a single `terms` query is a better fit than one clause per value. Elasticsearch accepts up to `index.max_terms_count` (65,536 by default) values in one `terms` query.
 
 ## Unresolved Field Handling
 

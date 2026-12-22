@@ -430,6 +430,7 @@ The `ElasticQueryParser` registers visitors in this order:
 
 | Priority | Visitor | Purpose |
 |----------|---------|---------|
+| -10000 | `QueryLimitVisitor` | Enforce clause count and depth limits (if configured) |
 | 0 | `IncludeVisitor` | Expand query includes (if configured) |
 | 10 | `FieldResolverQueryVisitor` | Resolve field aliases |
 | 30 | `ValidationVisitor` | Validate query structure |
@@ -557,7 +558,7 @@ Note: `NestedVisitor` does cache the resolved nested path on each `GroupNode` vi
 
 ### Depth Tracking
 
-Only `ValidationVisitor` tracks nesting depth, and only for the purpose of enforcing `AllowedMaxNodeDepth`. There is no generic depth counter in `IQueryVisitorContext`. Any visitor that needs depth awareness must implement its own tracking.
+Only `QueryLimitVisitor` and `ValidationVisitor` track nesting depth, and only for the purpose of enforcing `AllowedMaxNodeDepth`. There is no generic depth counter in `IQueryVisitorContext`. Any visitor that needs depth awareness must implement its own tracking.
 
 ## Next Steps
 

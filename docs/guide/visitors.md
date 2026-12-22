@@ -146,6 +146,18 @@ var validation = context.GetValidationResult();
 Console.WriteLine($"Valid: {validation.IsValid}");
 ```
 
+### QueryLimitVisitor
+
+Enforces `AllowedMaxClauseCount` and `AllowedMaxNodeDepth` by walking the tree without recursion, so oversized queries are rejected before recursive visitors run. A rejected query stops the visitor chain. `ElasticQueryParser` and `SqlQueryParser` run it first by default:
+
+```csharp
+var context = new QueryVisitorContext();
+context.SetValidationOptions(new QueryValidationOptions { AllowedMaxClauseCount = 500 });
+
+var checkedNode = await QueryLimitVisitor.RunAsync(result, context);
+// checkedNode is null when a limit is exceeded; the errors are in context.GetValidationResult()
+```
+
 ### InvertQueryVisitor
 
 Inverts query negation:
