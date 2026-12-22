@@ -481,6 +481,76 @@ The parser represents `a OR b OR c` using binary `GroupNode` objects even though
 
 The new clause lists and nested-path dictionaries belong to each invocation; they are not shared visitor state. Give overlapping requests separate visitor contexts and ASTs, configure the visitor chain before using it concurrently, and ensure custom visitors and resolver callbacks also support concurrent calls. The helper does not make shared mutable contexts or concurrent configuration changes safe.
 
+### Long clause lists and tree shape
+
+The parser nests clauses joined by one operator to the right, so `a OR b OR c` becomes `a OR (b OR c)`. A list of up to 64 clauses keeps that shape. A longer list is built as a balanced tree so that its depth grows with the logarithm of the clause count instead of the clause count itself: the first clause stays the left child of the list's group, and the remaining clauses are split in half again and again. Operators still group to the right when they change, so `a OR b AND c` is still `a OR (b AND c)`, and the query means the same thing either way.
+
+#### How to tell if you are affected
+
+A visitor depends on the shape, and can behave differently for lists of more than 64 clauses, if it:
+
+- reads `node.Right` as "the rest of the list", or walks a list by following `Right` until it reaches a clause;
+- expects the left child of every implicit group to be a clause rather than another group;
+- relies on how many groups sit between a clause and the root, or on `Parent` being the group of the previous clause;
+- treats each implicit group as a separate part of the query, for example to wrap or invert it on its own.
+
+Visitors that only override the `TermNode`, `TermRangeNode`, `ExistsNode` or `MissingNode` methods, or that visit every child of every group, are not affected.
+
+This visitor collects the clauses of a list by following `Right`, which skips every clause under a left group in a balanced list:
+
+```csharp
+private static List<IQueryNode> GetClauses(GroupNode list)
+{
+    var clauses = new List<IQueryNode>();
+    var current = list;
+    while (current.Right is GroupNode { HasParens: false } next && next.Operator == list.Operator)
+    {
+        clauses.Add(current.Left!);
+        current = next;
+    }
+
+    clauses.Add(current.Left!);
+    if (current.Right is not null)
+        clauses.Add(current.Right);
+
+    return clauses;
+}
+```
+
+Treat the list as all implicit groups with the same operator instead, and descend into both children. An explicit stack keeps the walk independent of how deep the list is:
+
+```csharp
+private static List<IQueryNode> GetClauses(GroupNode list)
+{
+    var clauses = new List<IQueryNode>();
+    var pending = new Stack<IQueryNode>();
+    PushChildren(list);
+    while (pending.TryPop(out var node))
+    {
+        if (node is GroupNode { HasParens: false, Field: null, Prefix: null, IsNegated: not true, Boost: null, Proximity: null } group
+            && group.Operator == list.Operator)
+        {
+            PushChildren(group);
+            continue;
+        }
+
+        clauses.Add(node);
+    }
+
+    return clauses;
+
+    void PushChildren(GroupNode group)
+    {
+        if (group.Right is not null)
+            pending.Push(group.Right);
+        if (group.Left is not null)
+            pending.Push(group.Left);
+    }
+}
+```
+
+For the group parsed from `$"tag:({String.Join(" OR ", Enumerable.Range(0, 100).Select(i => $"value{i}"))})"`, the first version returns groups in place of most of the clauses and the second returns all 100 clauses. With 64 clauses or fewer, both return every clause.
+
 ## Next Steps
 
 - [Nested Queries and Visitor Traversal](./nested-queries) - Nested query handling and traversal details

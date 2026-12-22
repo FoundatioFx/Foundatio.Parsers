@@ -183,7 +183,7 @@ result = await QueryValidator.ValidateQueryAsync(
 // result.IsValid == false
 ```
 
-Every visitor walks the query tree recursively, so each level of parentheses uses more of the call stack. The depth limit is checked by walking the tree without recursion before any other visitor runs, so a query that is nested too deeply is rejected instead of exhausting the stack. Exhausting the stack ends the process and cannot be caught.
+Every visitor walks the query tree recursively, so each level of parentheses uses more of the call stack. The depth limit is checked by walking the tree without recursion before any other visitor runs, so a query that is nested too deeply is rejected instead of exhausting the stack. Exhausting the stack ends the process and cannot be caught. The parser itself rejects a query with a `FormatException` when its parentheses are nested too deeply to parse.
 
 ## Clause Restrictions
 
@@ -199,7 +199,7 @@ await parser.BuildQueryAsync($"id:({String.Join(" OR ", ids)})");
 
 Like the depth limit, the clause limit is checked before any other visitor runs. The number of clauses is available from `QueryValidationResult.ClauseCount` when either limit is set.
 
-A list such as `id:(a OR b OR c ...)` is parsed into a tree with one level per clause, and the depth limit only counts parentheses, so it does not catch a long list. Set `AllowedMaxClauseCount` when queries come from untrusted input.
+A long list joined by one operator, such as `id:(a OR b OR c ...)`, does not need a clause limit to stay within the call stack: the parser builds a list of more than 64 clauses as a balanced tree whose depth grows with the logarithm of the clause count (see [Long clause lists and tree shape](./custom-visitors#long-clause-lists-and-tree-shape)). Clauses that alternate between `AND` and `OR` still add one level each, and the depth limit only counts parentheses, so set `AllowedMaxClauseCount` when queries come from untrusted input.
 
 For a long list of values on one field, a single `terms` query is a better fit than one clause per value. Elasticsearch accepts up to `index.max_terms_count` (65,536 by default) values in one `terms` query.
 
