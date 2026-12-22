@@ -49,7 +49,107 @@ public class InvertQueryVisitor : ChainableMutatingQueryVisitor
         }
 
         // otherwise, continue visiting children and invert them
-        return base.VisitAsync(node, context);
+        return VisitMixedGroupAsync(node, context);
+    }
+
+    /// <summary>
+    /// Inverts a group that references both inverted and non-inverted fields. Clauses joined by one operator
+    /// without parentheses form a single list, whatever shape the parser gave the tree. The clauses are inverted
+    /// one at a time until the remaining clauses only reference inverted fields; those are inverted together.
+    /// </summary>
+    private async Task<IQueryNode?> VisitMixedGroupAsync(GroupNode node, IQueryVisitorContext context)
+    {
+        var operands = GetChainOperands(node);
+        if (operands.Count < 3)
+            return await base.VisitAsync(node, context).AnyContext();
+
+        int invertedTailStart = GetInvertedTailStart(operands, out bool isTailInverted);
+        GroupNode? invertedTail = null;
+        if (isTailInverted)
+        {
+            invertedTail = (GroupNode)GroupNodeBuilder.BuildBalanced(operands.GetRange(invertedTailStart, operands.Count - invertedTailStart), node.Operator);
+            var head = operands.GetRange(0, invertedTailStart);
+            head.Add(invertedTail);
+            node.Left = head[0];
+            node.Right = GroupNodeBuilder.BuildBalanced(head.GetRange(1, head.Count - 1), node.Operator);
+        }
+
+        for (int index = 0; index < invertedTailStart; index++)
+            await VisitAsync(operands[index], context).AnyContext();
+
+        if (invertedTail is not null)
+            await VisitAsync(invertedTail, context).AnyContext();
+
+        return node;
+    }
+
+    /// <summary>
+    /// Finds where the clauses that are left unchanged or inverted together begin. Every clause before that
+    /// index references both kinds of fields after it, so it is inverted on its own.
+    /// </summary>
+    private int GetInvertedTailStart(List<IQueryNode> operands, out bool isTailInverted)
+    {
+        isTailInverted = false;
+        bool hasFields = false;
+        bool hasNonInvertedFields = false;
+        bool hasInvertedFields = false;
+        int tailStart = operands.Count;
+        for (int index = operands.Count - 1; index >= 1; index--)
+        {
+            foreach (string field in operands[index].GetReferencedFields())
+            {
+                hasFields = true;
+                if (NonInvertedFields.Contains(field, StringComparer.OrdinalIgnoreCase))
+                    hasNonInvertedFields = true;
+                else
+                    hasInvertedFields = true;
+            }
+
+            bool isMixed = hasInvertedFields && hasNonInvertedFields;
+            if (index < operands.Count - 1 && !isMixed)
+            {
+                tailStart = index;
+                isTailInverted = hasFields && !hasNonInvertedFields;
+            }
+
+            if (isMixed)
+                break;
+        }
+
+        return tailStart;
+    }
+
+    private static List<IQueryNode> GetChainOperands(GroupNode node)
+    {
+        var operands = new List<IQueryNode>();
+        var pending = new Stack<IQueryNode>();
+        PushChildren(node);
+        while (pending.TryPop(out var child))
+        {
+            if (child is GroupNode group && IsChainGroup(group, node.Operator))
+            {
+                PushChildren(group);
+                continue;
+            }
+
+            operands.Add(child);
+        }
+
+        return operands;
+
+        void PushChildren(GroupNode group)
+        {
+            if (group.Right is not null)
+                pending.Push(group.Right);
+            if (group.Left is not null)
+                pending.Push(group.Left);
+        }
+    }
+
+    private static bool IsChainGroup(GroupNode group, GroupOperator op)
+    {
+        return group.Operator == op && !group.HasParens && String.IsNullOrEmpty(group.Field) && group.Prefix is null
+            && group.IsNegated is not true && group.Boost is null && group.Proximity is null;
     }
 
     public override Task<IQueryNode?> VisitAsync(IQueryNode node, IQueryVisitorContext context)

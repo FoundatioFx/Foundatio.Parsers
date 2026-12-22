@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Foundatio.Parsers.LuceneQueries.Extensions;
 using Foundatio.Parsers.LuceneQueries.Nodes;
@@ -102,6 +104,80 @@ public class InvertQueryVisitorTests : TestWithLoggingBase
     public Task CanInvertQuery(string query, string expected, string? alternateInvertedCriteria = null)
     {
         return InvertAndValidateQuery(query, expected, alternateInvertedCriteria, true);
+    }
+
+    [Theory]
+    [InlineData(" ")]
+    [InlineData(" AND ")]
+    [InlineData(" OR ")]
+    public Task CanInvertLongListAfterNonInvertedField(string separator)
+    {
+        string values = String.Join(separator, Enumerable.Range(0, 100).Select(i => $"field{i}:value"));
+        string query = $"noninvertedfield1:value{separator}{values}";
+        string expected = $"noninvertedfield1:value{separator}(NOT ({values}))";
+
+        return InvertAndValidateQuery(query, expected, null, true);
+    }
+
+    [Theory]
+    [InlineData(" ")]
+    [InlineData(" AND ")]
+    public Task CanInvertLongListWithNonInvertedFieldInMiddle(string separator)
+    {
+        var leading = Enumerable.Range(0, 50).Select(i => $"field{i}:value");
+        string trailing = String.Join(separator, Enumerable.Range(50, 50).Select(i => $"field{i}:value"));
+        string query = $"{String.Join(separator, leading)}{separator}noninvertedfield1:value{separator}{trailing}";
+        string expected = $"{String.Join(separator, leading.Select(value => $"(NOT {value})"))}{separator}noninvertedfield1:value{separator}(NOT ({trailing}))";
+
+        return InvertAndValidateQuery(query, expected, null, true);
+    }
+
+    [Theory]
+    [InlineData(" ", 70)]
+    [InlineData(" AND ", 200)]
+    [InlineData(" OR ", 130)]
+    public async Task InvertQuery_WithLongList_MatchesRightNestedTree(string separator, int clauseCount)
+    {
+        // Arrange
+        string[] clauses = ["noninvertedfield1:value", "field1:value", "(field2:value OR noninvertedfield2:value)", "-field3:value", "NOT noninvertedfield1:other"];
+        string query = String.Join(separator, Enumerable.Range(0, clauseCount).Select(i => clauses[i * 7 % clauses.Length]));
+        var parser = new LuceneQueryParser();
+        var balanced = await parser.ParseAsync(query);
+        var rightNested = ToRightNestedTree(await parser.ParseAsync(query));
+        Assert.NotNull(balanced);
+
+        // Act
+        string? balancedResult = await InvertQueryVisitor.RunAsync(balanced, ["noninvertedfield1", "noninvertedfield2"]);
+        string? rightNestedResult = await InvertQueryVisitor.RunAsync(rightNested, ["noninvertedfield1", "noninvertedfield2"]);
+
+        // Assert
+        Assert.Equal(rightNestedResult, balancedResult);
+    }
+
+    private static GroupNode ToRightNestedTree(IQueryNode? node)
+    {
+        var root = Assert.IsType<GroupNode>(node);
+        var operands = new List<IQueryNode>();
+        var pending = new Stack<IQueryNode>();
+        pending.Push(root.Right!);
+        pending.Push(root.Left!);
+        while (pending.TryPop(out var current))
+        {
+            if (current is GroupNode { HasParens: false, Field: null, Prefix: null, IsNegated: not true } group && group.Operator == root.Operator)
+            {
+                pending.Push(group.Right!);
+                pending.Push(group.Left!);
+                continue;
+            }
+
+            operands.Add(current);
+        }
+
+        IQueryNode rest = operands[^1];
+        for (int index = operands.Count - 2; index >= 0; index--)
+            rest = new GroupNode { Left = operands[index], Operator = root.Operator, Right = rest };
+
+        return (GroupNode)rest;
     }
 
     private async Task InvertAndValidateQuery(string query, string expected, string? alternateInvertedCriteria, bool isValid)
