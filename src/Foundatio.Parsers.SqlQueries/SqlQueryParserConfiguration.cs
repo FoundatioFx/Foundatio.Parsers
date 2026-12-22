@@ -16,6 +16,7 @@ public class SqlQueryParserConfiguration
 
     public SqlQueryParserConfiguration()
     {
+        AddVisitor(new QueryLimitVisitor(), -10000);
         AddSortVisitor(new TermToFieldVisitor(), 0);
         AddVisitor(new FieldResolverQueryVisitor((field, context) => FieldResolver is not null ? FieldResolver(field, context) : Task.FromResult<string?>(null)), 10);
         AddQueryVisitor(new SqlSyntaxValidationVisitor(), 20);

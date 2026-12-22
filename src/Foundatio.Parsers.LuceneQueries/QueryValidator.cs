@@ -54,6 +54,10 @@ public class QueryValidator
             if (options is not null)
                 context.SetValidationOptions(options);
 
+            node = await QueryLimitVisitor.RunAsync(node, context).AnyContext();
+            if (node is null)
+                return context.GetValidationResult();
+
             var fieldResolver = context.GetFieldResolver();
             if (fieldResolver is not null)
                 node = await FieldResolverQueryVisitor.RunAsync(node, fieldResolver, context as IQueryVisitorContextWithFieldResolver).AnyContext() ?? node;
@@ -128,6 +132,7 @@ public class QueryValidator
             }
 
             node = EnsureNode(node);
+            node = EnsureNode(await QueryLimitVisitor.RunAsync(node, context).AnyContext());
 
             var fieldResolver = context.GetFieldResolver();
             if (fieldResolver is not null)

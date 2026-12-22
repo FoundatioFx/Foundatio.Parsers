@@ -1,4 +1,6 @@
-﻿using System.Threading.Tasks;
+﻿using System;
+using System.Linq;
+using System.Threading.Tasks;
 using Foundatio.Parsers.LuceneQueries.Extensions;
 using Foundatio.Parsers.LuceneQueries.Visitors;
 using Foundatio.Xunit;
@@ -433,5 +435,154 @@ public class QueryValidatorTests : TestWithLoggingBase
         Assert.False(result.IsValid);
         Assert.Equal(2, result.ValidationErrors.Count);
         Assert.All(result.ValidationErrors, error => Assert.StartsWith("Boolean operator (", error.Message));
+    }
+
+    [Theory]
+    [InlineData(10, 10, true)]
+    [InlineData(11, 10, false)]
+    [InlineData(250, 0, true)]
+    public async Task ValidateQueryAsync_WithAllowedMaxClauseCount_ChecksClauseCount(int termCount, int allowedMaxClauseCount, bool expectedIsValid)
+    {
+        // Arrange
+        string query = CreateOrQuery(termCount);
+
+        // Act
+        var result = await QueryValidator.ValidateQueryAsync(query, new QueryValidationOptions { AllowedMaxClauseCount = allowedMaxClauseCount });
+
+        // Assert
+        Assert.Equal(expectedIsValid, result.IsValid);
+        if (!expectedIsValid)
+            Assert.Contains($"clause count {termCount} greater than the allowed maximum {allowedMaxClauseCount}", result.Message);
+    }
+
+    [Fact]
+    public async Task ValidateQueryAndThrowAsync_WithTooManyClauses_Throws()
+    {
+        // Arrange
+        string query = CreateOrQuery(2000);
+
+        // Act
+        var ex = await Assert.ThrowsAsync<QueryValidationException>(() => QueryValidator.ValidateQueryAndThrowAsync(query, new QueryValidationOptions { AllowedMaxClauseCount = 100 }));
+
+        // Assert
+        Assert.Contains("clause count 2000", ex.Message);
+        Assert.Equal(2000, ex.Result?.ClauseCount);
+    }
+
+    [Theory]
+    [InlineData("a b c d", 4)]
+    [InlineData("field:(a OR b) AND other:[1 TO 2] AND _exists_:c AND _missing_:d", 5)]
+    public async Task ValidateQueryAsync_WithAllowedMaxClauseCount_CountsEveryClauseType(string query, int expectedClauseCount)
+    {
+        // Arrange
+        var options = new QueryValidationOptions { AllowedMaxClauseCount = 3 };
+
+        // Act
+        var result = await QueryValidator.ValidateQueryAsync(query, options);
+
+        // Assert
+        Assert.False(result.IsValid);
+        Assert.Equal(expectedClauseCount, result.ClauseCount);
+    }
+
+    [Fact]
+    public async Task ValidateQueryAsync_WithIncludeOverClauseCountLimit_ReturnsInvalidResult()
+    {
+        // Arrange
+        var context = new QueryVisitorContext();
+        context.SetIncludeResolver(name => Task.FromResult<string?>(name == "values" ? String.Join(" OR ", Enumerable.Range(0, 20).Select(i => $"value{i}")) : null));
+        var options = new QueryValidationOptions { AllowedMaxClauseCount = 10 };
+
+        // Act
+        var result = await QueryValidator.ValidateQueryAsync("field:a @include:values", options, context);
+
+        // Assert
+        Assert.False(result.IsValid);
+        Assert.Equal(21, result.ClauseCount);
+        Assert.Contains("clause count 21 greater than the allowed maximum 10", result.Message);
+    }
+
+    [Fact]
+    public async Task ValidateSortAsync_WithTooManyClauses_SetsQueryType()
+    {
+        // Arrange
+        var options = new QueryValidationOptions { AllowedMaxClauseCount = 1 };
+
+        // Act
+        var result = await QueryValidator.ValidateSortAsync("price name", options);
+
+        // Assert
+        Assert.False(result.IsValid);
+        Assert.Equal(QueryTypes.Sort, result.QueryType);
+    }
+
+    [Fact]
+    public async Task ValidateQueryAsync_WithShouldThrowAndTooManyClauses_Throws()
+    {
+        // Arrange
+        var options = new QueryValidationOptions { AllowedMaxClauseCount = 1, ShouldThrow = true };
+
+        // Act
+        var ex = await Assert.ThrowsAsync<QueryValidationException>(() => QueryValidator.ValidateQueryAsync("a b", options));
+
+        // Assert
+        Assert.Contains("clause count 2", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("a:1", 1)]
+    [InlineData("(a:1 OR (b:2 AND (c:3)))", 4)]
+    [InlineData("x:(a b) (c:1 OR d:(e f))", 3)]
+    public async Task ValidateQueryAsync_WithAllowedMaxNodeDepth_ReportsSameDepthAsValidation(string query, int expectedDepth)
+    {
+        // Arrange
+        var options = new QueryValidationOptions { AllowedMaxNodeDepth = expectedDepth - 1 };
+
+        // Act
+        var limitedResult = await QueryValidator.ValidateQueryAsync(query, options);
+        var unlimitedResult = await QueryValidator.ValidateQueryAsync(query);
+
+        // Assert
+        Assert.Equal(expectedDepth, unlimitedResult.MaxNodeDepth);
+        Assert.Equal(expectedDepth, limitedResult.MaxNodeDepth);
+        Assert.Equal(expectedDepth > 1, !limitedResult.IsValid);
+    }
+
+    [Fact]
+    public async Task ValidateQueryAsync_WithDeeplyNestedGroups_ReturnsInvalidResult()
+    {
+        // Arrange
+        string query = $"{new string('(', 300)}field:value{new string(')', 300)}";
+        var options = new QueryValidationOptions { AllowedMaxNodeDepth = 10 };
+
+        // Act
+        var result = await Task.Run(() => QueryValidator.ValidateQueryAsync(query, options), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.False(result.IsValid);
+        Assert.Equal(301, result.MaxNodeDepth);
+        Assert.Contains("node depth 301 greater than the allowed maximum 10", result.Message);
+    }
+
+    [Fact]
+    public async Task QueryLimitVisitor_WithoutValidationOptions_DoesNotAddOptionsToContext()
+    {
+        // Arrange
+        var node = await new LuceneQueryParser().ParseAsync(CreateOrQuery(10));
+        Assert.NotNull(node);
+        var context = new QueryVisitorContext();
+
+        // Act
+        var result = await QueryLimitVisitor.RunAsync(node, context);
+
+        // Assert
+        Assert.Same(node, result);
+        Assert.False(context.HasValidationOptions());
+        Assert.Equal(0, context.GetValidationResult().ClauseCount);
+    }
+
+    private static string CreateOrQuery(int termCount)
+    {
+        return $"field:({String.Join(" OR ", Enumerable.Range(0, termCount).Select(i => $"value{i}"))})";
     }
 }

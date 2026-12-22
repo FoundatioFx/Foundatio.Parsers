@@ -63,6 +63,10 @@ public class IncludeVisitor : ChainableMutatingQueryVisitor
                     ?? throw new InvalidOperationException($"Parser returned null for included query: {includedQuery}");
                 result = (GroupNode)parsed;
                 result.HasParens = true;
+
+                if (!QueryLimitVisitor.TryAddInclude(node, result, context))
+                    return node;
+
                 await VisitAsync(result, context).AnyContext();
             }
             finally

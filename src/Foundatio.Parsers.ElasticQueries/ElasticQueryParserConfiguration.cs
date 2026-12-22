@@ -37,6 +37,7 @@ public class ElasticQueryParserConfiguration
 
     public ElasticQueryParserConfiguration()
     {
+        AddVisitor(new QueryLimitVisitor(), -10000);
         AddQueryVisitor(new CombineQueriesVisitor(), 10000);
         AddSortVisitor(new TermToFieldVisitor(), 0);
         AddAggregationVisitor(new AssignOperationTypeVisitor(), 0);

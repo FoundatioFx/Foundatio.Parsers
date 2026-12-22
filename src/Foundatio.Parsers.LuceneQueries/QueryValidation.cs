@@ -16,6 +16,12 @@ public class QueryValidationOptions
     public bool AllowUnresolvedIncludes { get; set; } = false;
     public ICollection<string> AllowedOperations { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     public ICollection<string> RestrictedOperations { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The maximum number of clauses (terms, ranges, exists and missing checks) a query can contain, including the
+    /// clauses added by includes. Zero means unlimited.
+    /// </summary>
+    public int AllowedMaxClauseCount { get; set; }
     public int AllowedMaxNodeDepth { get; set; }
 }
 
@@ -45,6 +51,12 @@ public class QueryValidationResult
     public ICollection<string> UnresolvedFields { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     public ICollection<string> UnresolvedIncludes { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     public int MaxNodeDepth { get; set; } = 1;
+
+    /// <summary>
+    /// The number of clauses in the query. It is counted when <see cref="QueryValidationOptions.AllowedMaxClauseCount"/>
+    /// or <see cref="QueryValidationOptions.AllowedMaxNodeDepth"/> is set.
+    /// </summary>
+    public int ClauseCount { get; set; }
     public IDictionary<string, ICollection<string?>> Operations => _operations;
 
     public static implicit operator bool(QueryValidationResult info) => info.IsValid;
