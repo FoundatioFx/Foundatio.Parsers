@@ -987,25 +987,25 @@ public class QueryParserTests : TestWithLoggingBase
     [InlineData(" OR ")]
     [InlineData(" AND ")]
     [InlineData(" ")]
-    public void Parse_WithShortList_KeepsRightNestedGroups(string separator)
+    public void Parse_WithFourClauses_KeepsRightNestedGroups(string separator)
     {
         // Arrange
         var parser = new LuceneQueryParser();
-        string query = String.Join(separator, Enumerable.Range(0, 64).Select(i => $"value{i}"));
+        string query = String.Join(separator, Enumerable.Range(0, 4).Select(i => $"value{i}"));
 
         // Act
         var result = parser.Parse(query);
 
         // Assert
         IQueryNode current = result;
-        for (int index = 0; index < 63; index++)
+        for (int index = 0; index < 3; index++)
         {
             var group = Assert.IsType<GroupNode>(current);
             Assert.Equal($"value{index}", Assert.IsType<TermNode>(group.Left).Term);
             current = group.Right!;
         }
 
-        Assert.Equal("value63", Assert.IsType<TermNode>(current).Term);
+        Assert.Equal("value3", Assert.IsType<TermNode>(current).Term);
         Assert.Equal(query, GenerateQueryVisitor.Run(result));
     }
 

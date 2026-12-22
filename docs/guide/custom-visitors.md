@@ -483,11 +483,11 @@ The new clause lists and nested-path dictionaries belong to each invocation; the
 
 ### Long clause lists and tree shape
 
-The parser nests clauses joined by one operator to the right, so `a OR b OR c` becomes `a OR (b OR c)`. A list of up to 64 clauses keeps that shape. A longer list is built as a balanced tree so that its depth grows with the logarithm of the clause count instead of the clause count itself: the first clause stays the left child of the list's group, and the remaining clauses are split in half again and again. Operators still group to the right when they change, so `a OR b AND c` is still `a OR (b AND c)`, and the query means the same thing either way.
+The parser nests clauses joined by one operator to the right, so `a OR b OR c` becomes `a OR (b OR c)`. A list of up to four clauses keeps that shape. A longer list is built as a balanced tree so that its depth grows with the logarithm of the clause count instead of the clause count itself: the first clause stays the left child of the list's group, and the remaining clauses are split in half again and again. Operators still group to the right when they change, so `a OR b AND c` is still `a OR (b AND c)`, and the query means the same thing either way.
 
 #### How to tell if you are affected
 
-A visitor depends on the shape, and can behave differently for lists of more than 64 clauses, if it:
+A visitor depends on the shape, and can behave differently for lists of more than four clauses, if it:
 
 - reads `node.Right` as "the rest of the list", or walks a list by following `Right` until it reaches a clause;
 - expects the left child of every implicit group to be a clause rather than another group;
@@ -549,7 +549,7 @@ private static List<IQueryNode> GetClauses(GroupNode list)
 }
 ```
 
-For the group parsed from `$"tag:({String.Join(" OR ", Enumerable.Range(0, 100).Select(i => $"value{i}"))})"`, the first version returns groups in place of most of the clauses and the second returns all 100 clauses. With 64 clauses or fewer, both return every clause.
+For the group parsed from `$"tag:({String.Join(" OR ", Enumerable.Range(0, 100).Select(i => $"value{i}"))})"`, the first version returns groups in place of most of the clauses and the second returns all 100 clauses. With four clauses or fewer, both return every clause.
 
 ## Next Steps
 
