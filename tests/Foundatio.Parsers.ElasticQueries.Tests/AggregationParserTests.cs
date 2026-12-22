@@ -21,6 +21,28 @@ public class AggregationParserTests : ElasticsearchTestBase
     public AggregationParserTests(ITestOutputHelper output, ElasticsearchFixture fixture) : base(output, fixture) { }
 
     [Fact]
+    public async Task BuildAggregationsAsync_WithLongList_KeepsRightNestedOrder()
+    {
+        // Arrange
+        var processor = new ElasticQueryParser(c => c.SetLoggerFactory(Log));
+        string aggregations = String.Join(" ", Enumerable.Range(0, 100).Select(i => $"min:field{i}"));
+        string sortedAggregations = $"terms:(field1 {String.Join(" ", Enumerable.Range(0, 100).Select(i => $"{(i % 2 == 0 ? "+" : "-")}max:field{i}"))})";
+
+        // Act
+        var result = await processor.BuildAggregationsAsync(aggregations);
+        var sortedResult = await processor.BuildAggregationsAsync(sortedAggregations);
+
+        // Assert
+        // A right nested list has always produced its last two clauses first, then the others from last to first.
+        int[] expectedOrder = [98, 99, .. Enumerable.Range(0, 98).Reverse()];
+        Assert.NotNull(result);
+        Assert.Equal(expectedOrder.Select(i => $"min_field{i}"), result.Aggregations.Select(a => a.Name));
+
+        var terms = Assert.IsType<TermsAggregation>(Assert.Single(sortedResult!.Aggregations).Value);
+        Assert.Equal(expectedOrder.Select(i => $"max_field{i}"), terms.Order!.Select(o => o.Key.ToString()));
+    }
+
+    [Fact]
     public async Task ProcessSingleAggregationAsync()
     {
         string index = await CreateRandomIndexAsync<MyType>(d => d.Dynamic(DynamicMapping.True).Properties(p => p.GeoPoint(g => g.Field3)));

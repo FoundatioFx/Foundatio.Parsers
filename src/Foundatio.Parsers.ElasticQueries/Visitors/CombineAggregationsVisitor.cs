@@ -108,48 +108,81 @@ public class CombineAggregationsVisitor : ChainableQueryVisitor
     }
 
     /// <summary>
-    /// Collects all leaf IFieldQueryNode descendants in the same order as the original
-    /// recursive post-order visitor. In a right-recursive AST, the Right subtree is
-    /// processed via recursion before the Left child is yielded at each level.
-    /// GroupNodes with a Field (explicit nested groups) are returned as-is.
+    /// Collects the leaf IFieldQueryNode descendants. GroupNodes with a Field (explicit nested groups) are
+    /// returned as-is. Clauses joined by one operator without parentheses form a list whatever shape the
+    /// parser gave the tree, and the list is returned in the order a right nested list has always produced:
+    /// the last two clauses first, then the remaining clauses from last to first.
     /// </summary>
-    private static IEnumerable<IFieldQueryNode> GetLeafFieldNodes(GroupNode node)
+    private static List<IFieldQueryNode> GetLeafFieldNodes(GroupNode node)
     {
-        if (node.Right is GroupNode rightGroup && String.IsNullOrEmpty(rightGroup.Field))
-        {
-            foreach (var descendant in GetLeafFieldNodes(rightGroup))
-                yield return descendant;
+        var leaves = new List<IFieldQueryNode>();
+        AddLeafFieldNodes(node, leaves);
+        return leaves;
+    }
 
-            if (node.Left is GroupNode leftGroup && String.IsNullOrEmpty(leftGroup.Field))
-            {
-                foreach (var descendant in GetLeafFieldNodes(leftGroup))
-                    yield return descendant;
-            }
-            else if (node.Left is IFieldQueryNode leftField)
-            {
-                yield return leftField;
-            }
+    private static void AddLeafFieldNodes(GroupNode node, List<IFieldQueryNode> leaves)
+    {
+        var operands = GetListOperands(node);
+        if (operands.Count == 0)
+            return;
+
+        if (operands.Count == 1)
+        {
+            AddOperand(operands[0], leaves);
+            return;
+        }
+
+        var left = operands[^2];
+        var right = operands[^1];
+        if (right is GroupNode rightGroup && String.IsNullOrEmpty(rightGroup.Field))
+        {
+            AddLeafFieldNodes(rightGroup, leaves);
+            AddOperand(left, leaves);
         }
         else
         {
-            if (node.Left is GroupNode leftGroup && String.IsNullOrEmpty(leftGroup.Field))
+            AddOperand(left, leaves);
+            if (right is IFieldQueryNode rightField)
+                leaves.Add(rightField);
+        }
+
+        for (int index = operands.Count - 3; index >= 0; index--)
+            AddOperand(operands[index], leaves);
+    }
+
+    private static void AddOperand(IQueryNode operand, List<IFieldQueryNode> leaves)
+    {
+        if (operand is GroupNode group && String.IsNullOrEmpty(group.Field))
+            AddLeafFieldNodes(group, leaves);
+        else if (operand is IFieldQueryNode field)
+            leaves.Add(field);
+    }
+
+    private static List<IQueryNode> GetListOperands(GroupNode node)
+    {
+        var operands = new List<IQueryNode>();
+        var pending = new Stack<IQueryNode>();
+        PushChildren(node);
+        while (pending.TryPop(out var child))
+        {
+            if (child is GroupNode { HasParens: false, Prefix: null, IsNegated: not true, Boost: null, Proximity: null } group
+                && String.IsNullOrEmpty(group.Field) && group.Operator == node.Operator)
             {
-                foreach (var descendant in GetLeafFieldNodes(leftGroup))
-                    yield return descendant;
-            }
-            else if (node.Left is IFieldQueryNode leftField)
-            {
-                yield return leftField;
+                PushChildren(group);
+                continue;
             }
 
-            if (node.Right is GroupNode rightGroupWithField)
-            {
-                yield return rightGroupWithField;
-            }
-            else if (node.Right is IFieldQueryNode rightField)
-            {
-                yield return rightField;
-            }
+            operands.Add(child);
+        }
+
+        return operands;
+
+        void PushChildren(GroupNode group)
+        {
+            if (group.Right is not null)
+                pending.Push(group.Right);
+            if (group.Left is not null)
+                pending.Push(group.Left);
         }
     }
 
