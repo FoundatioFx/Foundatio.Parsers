@@ -2,6 +2,7 @@
 @classname LuceneQueryParser
 @trace true
 @using System.Linq;
+@using System.Runtime.CompilerServices;
 @using Foundatio.Parsers.LuceneQueries.Nodes;
 @using Foundatio.Parsers.LuceneQueries.Extensions;
 
@@ -36,29 +37,16 @@ node<GroupNode>
     {
         right
     }
-  / left:group_exp op:operator_exp? right:node*
-    {{
-        var node= new GroupNode {
-            Left = left
-        };
-        left.Parent = node;
+  / clauses:node_clause+ (operator_exp EOF)?
+    {
+        BuildGroupNode(clauses)
+    }
 
-        var rightExp =
-                right.Count == 0
-                ? (TermNode)null
-                : right[0].Right == null
-                    ? right[0].Left
-                    : right[0];
-
-        if (rightExp != null)
-        {
-            node.Operator = op.SingleOrDefault();
-            node.Right = rightExp;
-            rightExp.Parent = node;
-        }
-
-        return node;
-    }}
+node_clause<NodeClause>
+  = !operator_exp node:group_exp op:operator_exp?
+    {
+        new NodeClause(node, op.SingleOrDefault())
+    }
 
 group_exp<IQueryNode>
   = field_exp:field_exp _*
@@ -68,7 +56,7 @@ group_exp<IQueryNode>
   / paren_exp
 
 paren_exp<GroupNode>
-  = not:not_exp? op:prefix_operator_exp? "(" _* node:node _* (")" / #error{ "Missing closing paren ')' for group expression" }) boost:boost_modifier? _*
+  = not:not_exp? op:prefix_operator_exp? "(" (&{ RuntimeHelpers.TryEnsureSufficientExecutionStack() } / #error{ "Group expressions are nested too deeply" }) _* node:node _* (")" / #error{ "Missing closing paren ')' for group expression" }) boost:boost_modifier? _*
     {{
         node.HasParens = true;
         node.Prefix = op.SingleOrDefault();

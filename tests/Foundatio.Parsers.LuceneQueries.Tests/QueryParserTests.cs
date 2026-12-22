@@ -1,6 +1,8 @@
 #define ENABLE_TRACING
 
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Foundatio.Parsers.LuceneQueries.Extensions;
 using Foundatio.Parsers.LuceneQueries.Nodes;
@@ -964,6 +966,139 @@ public class QueryParserTests : TestWithLoggingBase
 
         // IsNodeOrGroupNegated returns false when the node is required, even though NOT is present
         Assert.False(termNode.IsNodeOrGroupNegated());
+    }
+
+    [Fact]
+    public async Task Parse_WithLargeOrList_BuildsShallowTreeOnThreadPool()
+    {
+        // Arrange
+        var parser = new LuceneQueryParser();
+        string query = $"field:({String.Join(" OR ", Enumerable.Range(0, 20_000).Select(i => $"value{i}"))})";
+
+        // Act
+        var result = await Task.Run(() => parser.Parse(query), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.True(GetTreeDepth(result) < 32);
+        Assert.Equal(query, await Task.Run(() => GenerateQueryVisitor.RunAsync(result), TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
+    [InlineData(" OR ")]
+    [InlineData(" AND ")]
+    [InlineData(" ")]
+    public void Parse_WithShortList_KeepsRightNestedGroups(string separator)
+    {
+        // Arrange
+        var parser = new LuceneQueryParser();
+        string query = String.Join(separator, Enumerable.Range(0, 64).Select(i => $"value{i}"));
+
+        // Act
+        var result = parser.Parse(query);
+
+        // Assert
+        IQueryNode current = result;
+        for (int index = 0; index < 63; index++)
+        {
+            var group = Assert.IsType<GroupNode>(current);
+            Assert.Equal($"value{index}", Assert.IsType<TermNode>(group.Left).Term);
+            current = group.Right!;
+        }
+
+        Assert.Equal("value63", Assert.IsType<TermNode>(current).Term);
+        Assert.Equal(query, GenerateQueryVisitor.Run(result));
+    }
+
+    [Fact]
+    public void Parse_WithLongListOfMixedOperators_KeepsOperatorGrouping()
+    {
+        // Arrange
+        var parser = new LuceneQueryParser();
+        string orList = String.Join(" OR ", Enumerable.Range(0, 100).Select(i => $"a{i}"));
+        string andList = String.Join(" AND ", Enumerable.Range(0, 100).Select(i => $"b{i}"));
+        string query = $"{orList} AND {andList} OR -c NOT d +e^2";
+
+        // Act
+        var result = parser.Parse(query);
+
+        // Assert
+        Assert.Equal(query, GenerateQueryVisitor.Run(result));
+        Assert.Equal(GroupOperator.Or, result.Operator);
+        Assert.Equal("a0", Assert.IsType<TermNode>(result.Left).Term);
+        Assert.Equal(["a0", "a1", "a2"], GetTerms(result).Take(3));
+        Assert.Equal(203, GetTerms(result).Count());
+
+        // a99 AND b0 is the only AND between the two lists, so it groups everything after a98.
+        var andGroup = FindGroupWithLeftTerm(result, "a99");
+        Assert.Equal(GroupOperator.And, andGroup.Operator);
+        Assert.Equal(["a99", "b0"], GetTerms(andGroup).Take(2));
+        Assert.Equal(104, GetTerms(andGroup).Count());
+    }
+
+    [Fact]
+    public async Task Parse_WithDeeplyNestedGroups_ThrowsFormatException()
+    {
+        // Arrange
+        var parser = new LuceneQueryParser();
+        string query = $"{new string('(', 100_000)}field:value{new string(')', 100_000)}";
+
+        // Act
+        var ex = await Assert.ThrowsAsync<FormatException>(() => Task.Run(() => parser.Parse(query), TestContext.Current.CancellationToken));
+
+        // Assert
+        Assert.Contains("nested too deeply", ex.Message);
+    }
+
+    private static int GetTreeDepth(IQueryNode root)
+    {
+        int maxDepth = 0;
+        var pending = new Stack<(IQueryNode Node, int Depth)>();
+        pending.Push((root, 1));
+        while (pending.TryPop(out var item))
+        {
+            maxDepth = Math.Max(maxDepth, item.Depth);
+            foreach (var child in item.Node.Children)
+                pending.Push((child, item.Depth + 1));
+        }
+
+        return maxDepth;
+    }
+
+    private static IEnumerable<string?> GetTerms(IQueryNode root)
+    {
+        var pending = new Stack<IQueryNode>();
+        pending.Push(root);
+        while (pending.TryPop(out var node))
+        {
+            if (node is TermNode term)
+                yield return term.Term;
+
+            if (node is GroupNode group)
+            {
+                if (group.Right is not null)
+                    pending.Push(group.Right);
+                if (group.Left is not null)
+                    pending.Push(group.Left);
+            }
+        }
+    }
+
+    private static GroupNode FindGroupWithLeftTerm(GroupNode root, string term)
+    {
+        var pending = new Stack<GroupNode>();
+        pending.Push(root);
+        while (pending.TryPop(out var group))
+        {
+            if (group.Left is TermNode { Term: var leftTerm } && leftTerm == term)
+                return group;
+
+            if (group.Right is GroupNode right)
+                pending.Push(right);
+            if (group.Left is GroupNode left)
+                pending.Push(left);
+        }
+
+        throw new InvalidOperationException($"No group starts with {term}.");
     }
 }
 

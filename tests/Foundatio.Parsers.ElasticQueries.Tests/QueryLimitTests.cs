@@ -137,6 +137,21 @@ public class QueryLimitTests : TestWithLoggingBase
         Assert.Contains("node depth 301 greater than the allowed maximum 10", result.Message);
     }
 
+    [Fact]
+    public async Task BuildQueryAsync_WithLargeOrListAndNoLimit_BuildsQueryOnThreadPool()
+    {
+        // Arrange
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log));
+        string query = CreateOrQuery(20_000);
+
+        // Act
+        var result = await Task.Run(() => parser.BuildQueryAsync(query), TestContext.Current.CancellationToken);
+
+        // Assert
+        var orQuery = Assert.Single(result.Bool?.Filter ?? []);
+        Assert.Equal(20_000, orQuery.Bool?.Should?.Count);
+    }
+
     private ElasticQueryParser CreateParser(QueryValidationOptions options)
     {
         return new ElasticQueryParser(c => c
