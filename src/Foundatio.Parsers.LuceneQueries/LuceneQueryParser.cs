@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using Foundatio.Parsers.LuceneQueries.Nodes;
 using Foundatio.Parsers.LuceneQueries.Visitors;
+using Pegasus.Common.Tracing;
 
 namespace Foundatio.Parsers.LuceneQueries;
 
@@ -9,7 +10,10 @@ public partial class LuceneQueryParser : IQueryParser
 {
     public virtual Task<IQueryNode?> ParseAsync(string query, IQueryVisitorContext? context = null)
     {
-        var result = Parse(query);
+        // A tracer follows the rules of the grammar, so it needs the generated parser.
+        var result = Tracer == NullTracer.Instance ? LuceneQueryReader.Read(query) : null;
+        result ??= Parse(query);
+
         return Task.FromResult<IQueryNode?>(result);
     }
 

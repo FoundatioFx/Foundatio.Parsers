@@ -48,14 +48,13 @@ public static class DefaultQueryNodeExtensions
 
         using var mappingScope = context.BeginMappingScope();
         string? field = node.UnescapedField;
-        string[]? defaultFields = node.GetDefaultFields(elasticContext.DefaultFields);
-
         if (!String.IsNullOrEmpty(field))
         {
             await context.GetMappingResultAsync(field).AnyContext();
             return GetSingleFieldQuery(term, field, elasticContext);
         }
 
+        string[]? defaultFields = node.GetDefaultFields(elasticContext.DefaultFields);
         if (defaultFields is not null)
         {
             foreach (string defaultField in defaultFields)
