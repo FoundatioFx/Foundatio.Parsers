@@ -55,6 +55,7 @@ var options = new QueryValidationOptions
     AllowLeadingWildcards = false,
     AllowUnresolvedFields = false,
     AllowUnresolvedIncludes = false,
+    AllowedMaxClauseCount = 500,
     AllowedMaxNodeDepth = 10,
     AllowedOperations = { "terms", "date", "min", "max" },
     RestrictedOperations = { "tophits" }
@@ -72,6 +73,7 @@ var result = await QueryValidator.ValidateQueryAsync(query, options);
 | `AllowLeadingWildcards` | `bool` | `true` | Allow `*value` wildcards |
 | `AllowUnresolvedFields` | `bool` | `true` | Allow fields not in mapping |
 | `AllowUnresolvedIncludes` | `bool` | `false` | Allow includes that don't resolve |
+| `AllowedMaxClauseCount` | `int` | `0` (unlimited) | Maximum number of clauses |
 | `AllowedMaxNodeDepth` | `int` | `0` (unlimited) | Maximum query nesting depth |
 | `AllowedOperations` | `HashSet<string>` | Empty (all allowed) | Whitelist of aggregation operations |
 | `RestrictedOperations` | `HashSet<string>` | Empty | Blacklist of aggregation operations |
@@ -183,6 +185,26 @@ result = await QueryValidator.ValidateQueryAsync(
 
 Without this option, parentheses are limited only by the stack of the calling thread, at roughly 500 levels on a 1 MB stack. Beyond that, `LuceneQueryParser` throws a `FormatException` and validation reports `Group expressions are nested too deeply`. Set `AllowedMaxNodeDepth` for a limit that doesn't depend on the thread.
 
+## Clause Restrictions
+
+Limit the number of clauses in a query, aggregation or sort expression. Each term, range, exists check and missing check is one clause:
+
+```csharp
+var options = new QueryValidationOptions
+{
+    AllowedMaxClauseCount = 500
+};
+
+string query = String.Join(" OR ", Enumerable.Range(1, 1000).Select(id => $"id:{id}"));
+var result = await QueryValidator.ValidateQueryAsync(query, options);
+// result.IsValid == false
+// result.Message == "Query has a clause count greater than the allowed maximum 500."
+```
+
+Set this for untrusted queries. The time and memory needed to build a query grow faster than the number of clauses, and `AllowedMaxNodeDepth` only counts parentheses, so it doesn't limit a long list. Validation stops at the first clause over the limit, and the visitors that run after it are skipped.
+
+Included clauses count too, because includes are expanded before validation. If you pass `UseIncludes` a priority of 30 or higher, includes are expanded after validation and none of the validation options apply to them.
+
 ## Unresolved Field Handling
 
 Control behavior when fields don't exist in mappings:
@@ -276,7 +298,8 @@ foreach (var include in result.UnresolvedIncludes)
     Console.WriteLine($"Missing include: {include}");
 }
 
-// Query depth
+// Query size
+int clauses = result.ClauseCount;
 int depth = result.MaxNodeDepth;
 
 // Operations used (for aggregations)
@@ -488,6 +511,7 @@ var options = new QueryValidationOptions {
 
 ```csharp
 var options = new QueryValidationOptions {
+    AllowedMaxClauseCount = 500,
     AllowedMaxNodeDepth = 10,
     AllowLeadingWildcards = false
 };

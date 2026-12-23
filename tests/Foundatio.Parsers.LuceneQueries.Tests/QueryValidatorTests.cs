@@ -434,4 +434,53 @@ public class QueryValidatorTests : TestWithLoggingBase
         Assert.Equal(2, result.ValidationErrors.Count);
         Assert.All(result.ValidationErrors, error => Assert.StartsWith("Boolean operator (", error.Message));
     }
+
+    [Theory]
+    [InlineData(QueryTypes.Query, "a b c", 3, true, 3)]
+    [InlineData(QueryTypes.Query, "a b c", 0, true, 3)]
+    [InlineData(QueryTypes.Query, "a b c d e f", 3, false, 4)]
+    [InlineData(QueryTypes.Query, "((a b) (c d)) OR (e f)", 3, false, 4)]
+    [InlineData(QueryTypes.Query, "field:(a OR b) AND field:[1 TO 2] AND _exists_:field AND _missing_:field", 5, true, 5)]
+    [InlineData(QueryTypes.Query, "@include:three", 3, true, 3)]
+    [InlineData(QueryTypes.Query, "a @include:three", 3, false, 4)]
+    [InlineData(QueryTypes.Aggregation, "terms:(a terms:(b min:c))", 3, true, 3)]
+    [InlineData(QueryTypes.Aggregation, "terms:(a) terms:(b) terms:(c) terms:(d) terms:(e)", 3, false, 4)]
+    [InlineData(QueryTypes.Sort, "-a +b c", 3, true, 3)]
+    [InlineData(QueryTypes.Sort, "-a +b c d e", 3, false, 4)]
+    public async Task ValidateAsync_WithAllowedMaxClauseCount_StopsPastLimit(string queryType, string query, int allowedMaxClauseCount, bool isValid, int clauseCount)
+    {
+        // Arrange
+        var options = new QueryValidationOptions { AllowedMaxClauseCount = allowedMaxClauseCount };
+        var context = new QueryVisitorContext();
+        if (queryType is QueryTypes.Query)
+            context.SetIncludeResolver(_ => Task.FromResult<string?>("x OR y OR z"));
+
+        // Act
+        var result = queryType switch
+        {
+            QueryTypes.Aggregation => await QueryValidator.ValidateAggregationsAsync(query, options, context),
+            QueryTypes.Sort => await QueryValidator.ValidateSortAsync(query, options, context),
+            _ => await QueryValidator.ValidateQueryAsync(query, options, context)
+        };
+
+        // Assert
+        Assert.Equal(isValid ? "" : $"Query has a clause count greater than the allowed maximum {allowedMaxClauseCount}.", result.Message);
+        Assert.Equal(clauseCount, result.ClauseCount);
+        Assert.Equal(queryType, result.QueryType);
+    }
+
+    [Fact]
+    public async Task ValidateAsync_WithTooManyClausesAndShouldThrow_Throws()
+    {
+        // Arrange
+        var options = new QueryValidationOptions { AllowedMaxClauseCount = 2, ShouldThrow = true };
+
+        // Act
+        var validateException = await Assert.ThrowsAsync<QueryValidationException>(() => QueryValidator.ValidateQueryAsync("a b c", options));
+        var throwException = await Assert.ThrowsAsync<QueryValidationException>(() => QueryValidator.ValidateQueryAndThrowAsync("a b c", new QueryValidationOptions { AllowedMaxClauseCount = 2 }));
+
+        // Assert
+        Assert.Equal("Invalid query: Query has a clause count greater than the allowed maximum 2.", validateException.Message);
+        Assert.Equal(validateException.Message, throwException.Message);
+    }
 }

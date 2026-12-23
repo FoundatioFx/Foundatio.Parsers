@@ -9,6 +9,18 @@ namespace Foundatio.Parsers.LuceneQueries.Visitors;
 
 public class ValidationVisitor : ChainableQueryVisitor
 {
+    public override Task<IQueryNode?> VisitAsync(IQueryNode node, IQueryVisitorContext context)
+    {
+        if (HasTooManyClauses(context))
+            return Task.FromResult<IQueryNode?>(node);
+
+        // Assigning an operation type moves an aggregation's field term into the group, so the group counts for it.
+        if (node is not GroupNode || node.HasOperationType())
+            context.GetValidationResult().ClauseCount++;
+
+        return base.VisitAsync(node, context);
+    }
+
     public override async Task VisitAsync(GroupNode node, IQueryVisitorContext context)
     {
         var validationResult = context.GetValidationResult();
@@ -122,12 +134,20 @@ public class ValidationVisitor : ChainableQueryVisitor
 
     public override async Task<IQueryNode?> AcceptAsync(IQueryNode node, IQueryVisitorContext context)
     {
-        await node.AcceptAsync(this, context).AnyContext();
         var validationResult = context.GetValidationResult();
+        validationResult.ClauseCount = 0;
+        await VisitAsync(node, context).AnyContext();
         validationResult.QueryType = context.QueryType;
         await ApplyQueryRestrictions(context).AnyContext();
 
-        return node;
+        // Null stops the visitor chain, so later visitors never process a query that is too large.
+        return HasTooManyClauses(context) ? null : node;
+    }
+
+    private static bool HasTooManyClauses(IQueryVisitorContext context)
+    {
+        int allowedMaxClauseCount = context.GetValidationOptions().AllowedMaxClauseCount;
+        return allowedMaxClauseCount > 0 && context.GetValidationResult().ClauseCount > allowedMaxClauseCount;
     }
 
     internal async Task ApplyQueryRestrictions(IQueryVisitorContext context)
@@ -183,6 +203,9 @@ public class ValidationVisitor : ChainableQueryVisitor
 
         if (!options.AllowUnresolvedIncludes && result.UnresolvedIncludes.Count > 0)
             context.AddValidationError($"Query uses includes(s) ({String.Join(",", result.UnresolvedIncludes)}) that can't be resolved.");
+
+        if (HasTooManyClauses(context))
+            context.AddValidationError($"Query has a clause count greater than the allowed maximum {options.AllowedMaxClauseCount}.");
 
         if (options.AllowedMaxNodeDepth > 0 && result.MaxNodeDepth > options.AllowedMaxNodeDepth)
             context.AddValidationError($"Query has a node depth {result.MaxNodeDepth} greater than the allowed maximum {options.AllowedMaxNodeDepth}.");

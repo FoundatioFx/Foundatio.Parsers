@@ -1,7 +1,11 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using Foundatio.Parsers.ElasticQueries.Visitors;
 using Foundatio.Parsers.LuceneQueries;
+using Foundatio.Parsers.LuceneQueries.Extensions;
+using Foundatio.Parsers.LuceneQueries.Nodes;
+using Foundatio.Parsers.LuceneQueries.Visitors;
 using Foundatio.Parsers.Tests;
 using Foundatio.Xunit;
 using Xunit;
@@ -102,6 +106,45 @@ public class DeepQueryTests : TestWithLoggingBase
             // Assert
             Assert.Equal(Enumerable.Range(0, ClauseCount).Select(i => $"f{i}"), result.Select(s => s.Field!.Field.Name));
         });
+    }
+
+    [Theory]
+    [InlineData(QueryTypes.Query, "a b", true)]
+    [InlineData(QueryTypes.Query, "a b c", false)]
+    [InlineData(QueryTypes.Query, "a @include:two", false)]
+    [InlineData(QueryTypes.Aggregation, "terms:(a min:b)", true)]
+    [InlineData(QueryTypes.Aggregation, "terms:(a min:b max:c)", false)]
+    [InlineData(QueryTypes.Sort, "-a b", true)]
+    [InlineData(QueryTypes.Sort, "-a b c", false)]
+    public async Task ParseAsync_WithAllowedMaxClauseCount_StopsLaterVisitors(string queryType, string query, bool isValid)
+    {
+        // Arrange
+        var laterVisitor = new CountingVisitor();
+        var parser = new ElasticQueryParser(c => c
+            .SetLoggerFactory(Log)
+            .SetValidationOptions(new QueryValidationOptions { AllowedMaxClauseCount = 2 })
+            .UseIncludes(_ => "x OR y")
+            .AddVisitor(laterVisitor, 31));
+        var context = new ElasticQueryVisitorContext { QueryType = queryType };
+
+        // Act
+        var result = await parser.ParseAsync(query, context);
+
+        // Assert
+        Assert.Equal(isValid, result is not null);
+        Assert.Equal(isValid ? 1 : 0, laterVisitor.CallCount);
+        Assert.Equal(isValid ? "" : "Query has a clause count greater than the allowed maximum 2.", context.GetValidationResult().Message);
+    }
+
+    private sealed class CountingVisitor : ChainableQueryVisitor
+    {
+        public int CallCount { get; private set; }
+
+        public override Task<IQueryNode?> AcceptAsync(IQueryNode node, IQueryVisitorContext context)
+        {
+            CallCount++;
+            return Task.FromResult<IQueryNode?>(node);
+        }
     }
 
     private ElasticQueryParser CreateParser() => new(c => c.SetLoggerFactory(Log));
