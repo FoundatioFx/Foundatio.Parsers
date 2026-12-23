@@ -226,4 +226,44 @@ public class IncludeQueryVisitorTests : TestWithLoggingBase
         Assert.NotNull(resolved);
         Assert.Equal("((field2:value2))", resolved.ToString());
     }
+
+    [Theory]
+    [InlineData(QueryTypes.Aggregation, "terms:(status @include:saved)", "terms:(status @include:saved)")]
+    [InlineData(QueryTypes.Aggregation, "terms:(status @exclude:/b.*/ @include:/a.*/)", "terms:(status @exclude:/b.*/ @include:/a.*/)")]
+    [InlineData(QueryTypes.Aggregation, "terms:(status tophits:(_ @include:saved))", "terms:(status tophits:(_ @include:saved))")]
+    [InlineData(QueryTypes.Aggregation, "terms:(status date:(created @include:saved))", "terms:(status date:(created (max:price)))")]
+    [InlineData(QueryTypes.Aggregation, "date:(created @include:saved)", "date:(created (max:price))")]
+    [InlineData(QueryTypes.Aggregation, "@include:saved", "(max:price)")]
+    [InlineData(QueryTypes.Sort, "@include:saved", "(max:price)")]
+    [InlineData(QueryTypes.Query, "terms:(status @include:saved)", "terms:(status (max:price))")]
+    public async Task RunAsync_WithIncludeInGroup_ExpandsUnlessAggregationModifier(string queryType, string expression, string expected)
+    {
+        // Arrange
+        var root = new LuceneQueryParser().Parse(expression);
+        var includes = new Dictionary<string, string> { { "saved", "max:price" } };
+        var context = new QueryVisitorContext { QueryType = queryType };
+
+        // Act
+        var resolved = await IncludeVisitor.RunAsync(root, includes, context);
+
+        // Assert
+        Assert.True(context.IsValid(), context.GetValidationResult().Message);
+        Assert.Equal(expected, resolved!.ToString());
+    }
+
+    [Fact]
+    public async Task AcceptAsync_WithCustomIncludeNameInTermsAggregation_ExpandsInclude()
+    {
+        // Arrange
+        var root = new LuceneQueryParser().Parse("terms:(status @macro:saved @include:active)");
+        var context = new QueryVisitorContext { QueryType = QueryTypes.Aggregation };
+        context.SetIncludeResolver(name => Task.FromResult<string?>(name is "saved" ? "max:price" : null));
+
+        // Act
+        var resolved = await new IncludeVisitor(includeName: "macro").AcceptAsync(root, context);
+
+        // Assert
+        Assert.True(context.IsValid(), context.GetValidationResult().Message);
+        Assert.Equal("terms:(status (max:price) @include:active)", resolved!.ToString());
+    }
 }

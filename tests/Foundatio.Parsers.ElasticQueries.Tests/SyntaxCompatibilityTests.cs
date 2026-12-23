@@ -545,6 +545,45 @@ public class SyntaxCompatibilityTests : TestWithLoggingBase
     }
 
     [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    public async Task BuildAggregationsAsync_WithIncludeModifiersAndRequestIncludeResolver_PreservesModifiers(int includePriority)
+    {
+        // Arrange
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseIncludes(_ => "max:price", priority: includePriority));
+        var context = new ElasticQueryVisitorContext().SetIncludeResolver(_ => Task.FromResult<string?>("max:price"));
+
+        // Act
+        var aggregations = await parser.BuildAggregationsAsync("terms:(status @exclude:/b.*/ @include:/a.*/ tophits:(_ @include:title))", context);
+
+        // Assert
+        Assert.NotNull(aggregations);
+        var terms = aggregations.ToDictionary()["terms_status"];
+        Assert.Equal("a.*", terms.Terms!.Include?.RegexPattern);
+        Assert.Equal("b.*", terms.Terms.Exclude?.RegexPattern);
+        var topHits = Assert.Single(terms.Aggregations!).Value.TopHits;
+        Assert.Equal(Fields.FromString("title"), topHits!.Source!.Match(_ => null, filter => filter?.Includes));
+        Assert.Empty(context.GetValidationResult().ReferencedIncludes);
+    }
+
+    [Fact]
+    public async Task BuildAggregationsAsync_WithNamedIncludeInDateHistogram_AddsSavedMetric()
+    {
+        // Arrange
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseIncludes(_ => "max:price", priority: -1));
+        var context = new ElasticQueryVisitorContext().SetIncludeResolver(_ => Task.FromResult<string?>("max:price"));
+
+        // Act
+        var aggregations = await parser.BuildAggregationsAsync("date:(created @include:metrics)", context);
+
+        // Assert
+        Assert.NotNull(aggregations);
+        var histogram = aggregations.ToDictionary()["date_created"];
+        Assert.NotNull(histogram.Aggregations);
+        Assert.NotNull(histogram.Aggregations["max_price"].Max);
+    }
+
+    [Theory]
     [InlineData("terms:(!category)", "!", "category")]
     [InlineData("terms:(NOT category)", "NOT", "category")]
     [InlineData("terms:(NOT +category)", "NOT", "category")]
