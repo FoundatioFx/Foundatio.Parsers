@@ -485,7 +485,12 @@ catch (ParseException ex)
 
 ### Long or Deeply Nested Queries
 
-`ToDynamicLinqAsync` accepts long clause lists and throws `InsufficientExecutionStackException` when groups are nested too deeply. Dynamic LINQ and EF Core then recurse over the result themselves, and a stack overflow there ends the process. On a 1.5 MB stack this starts at about 1,100 clauses or 350 nested groups, and earlier on Windows, where the default is 1 MB. Limit untrusted queries before running them, for example by setting `AllowedMaxNodeDepth` in the context's `ValidationOptions`.
+Dynamic LINQ and EF Core recurse over the generated predicate, and a stack overflow there ends the process. `ToDynamicLinqAsync` keeps the predicate shallow enough for a 1 MB stack:
+
+- Lists of more than about 50 clauses, or 50 tokens from one search phrase, get extra parentheses. The query still matches the same rows.
+- Groups nested more than 100 levels deep throw a `ValidationException`. A long list inside a nested group counts as several levels. `ValidateAsync` does not check this limit.
+
+SQL Server has limits of its own and rejects very large queries with a `SqlException`. Limit untrusted queries before running them, for example by setting `AllowedMaxNodeDepth` in the context's `ValidationOptions`.
 
 ### Field Not Found
 
