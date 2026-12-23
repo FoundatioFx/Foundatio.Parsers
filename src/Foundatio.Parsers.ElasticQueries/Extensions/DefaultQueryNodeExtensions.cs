@@ -54,7 +54,7 @@ public static class DefaultQueryNodeExtensions
             return GetSingleFieldQuery(term, field, elasticContext);
         }
 
-        string[]? defaultFields = node.GetDefaultFields(elasticContext.DefaultFields);
+        string[]? defaultFields = elasticContext.GetDefaultFields(node);
         if (defaultFields is not null)
         {
             foreach (string defaultField in defaultFields)

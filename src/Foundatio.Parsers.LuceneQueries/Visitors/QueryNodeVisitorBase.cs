@@ -8,8 +8,15 @@ public abstract class QueryNodeVisitorBase : IQueryNodeVisitor
 {
     public virtual async Task VisitAsync(GroupNode node, IQueryVisitorContext context)
     {
+        var visitorContext = context as QueryVisitorContext;
+        var scope = visitorContext?.GetScope(node);
+        visitorContext?.SetCurrentGroup(node, scope);
+
         foreach (var child in node.Children)
             await VisitAsync(child, context).AnyContext();
+
+        // Visiting a child group replaced the current group.
+        visitorContext?.SetCurrentGroup(node, scope);
     }
 
     public virtual void Visit(TermNode node, IQueryVisitorContext context) { }
