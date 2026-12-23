@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Foundatio.Parsers.LuceneQueries.Nodes;
 using Foundatio.Parsers.LuceneQueries.Visitors;
@@ -16,6 +17,21 @@ public partial class LuceneQueryParser : IQueryParser
     public IQueryNode? Parse(string query, IQueryVisitorContext? context)
     {
         return ParseAsync(query, context).GetAwaiter().GetResult();
+    }
+
+    private readonly record struct NodeClause(IQueryNode Node, GroupOperator Operator);
+
+    /// <summary>Nests clauses to the right, so <c>a OR b AND c</c> becomes <c>a OR (b AND c)</c>.</summary>
+    private static GroupNode BuildGroupNode(IList<NodeClause> clauses)
+    {
+        var right = clauses[^1].Node;
+        if (clauses.Count is 1)
+            return new GroupNode { Left = right };
+
+        for (int index = clauses.Count - 2; index >= 0; index--)
+            right = new GroupNode { Left = clauses[index].Node, Operator = clauses[index].Operator, Right = right };
+
+        return (GroupNode)right;
     }
 }
 

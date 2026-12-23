@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Foundatio.Parsers.LuceneQueries.Extensions;
 using Foundatio.Parsers.LuceneQueries.Nodes;
@@ -6,7 +7,14 @@ namespace Foundatio.Parsers.LuceneQueries.Visitors;
 
 public abstract class QueryNodeVisitorBase : IQueryNodeVisitor
 {
-    public virtual async Task VisitAsync(GroupNode node, IQueryVisitorContext context)
+    public virtual Task VisitAsync(GroupNode node, IQueryVisitorContext context)
+    {
+        return RuntimeHelpers.TryEnsureSufficientExecutionStack()
+            ? VisitChildrenAsync(node, context)
+            : StackGuard.VisitOnNewStack(VisitChildrenAsync, node, context);
+    }
+
+    private async Task VisitChildrenAsync(GroupNode node, IQueryVisitorContext context)
     {
         foreach (var child in node.Children)
             await VisitAsync(child, context).AnyContext();
@@ -82,7 +90,14 @@ public abstract class QueryNodeVisitorBase : IQueryNodeVisitor
 
 public abstract class MutatingQueryNodeVisitorBase : IQueryNodeVisitor
 {
-    public virtual async Task<IQueryNode?> VisitAsync(GroupNode node, IQueryVisitorContext context)
+    public virtual Task<IQueryNode?> VisitAsync(GroupNode node, IQueryVisitorContext context)
+    {
+        return RuntimeHelpers.TryEnsureSufficientExecutionStack()
+            ? VisitChildrenAsync(node, context)
+            : StackGuard.VisitOnNewStack(VisitChildrenAsync, node, context);
+    }
+
+    private async Task<IQueryNode?> VisitChildrenAsync(GroupNode node, IQueryVisitorContext context)
     {
         foreach (var child in node.Children)
             await VisitAsync(child, context).AnyContext();
