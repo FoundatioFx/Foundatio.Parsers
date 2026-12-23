@@ -33,6 +33,9 @@ public class IncludeVisitor : ChainableMutatingQueryVisitor
         if (includeResolver == null)
             return node;
 
+        if (context.QueryType is QueryTypes.Aggregation && node.Field is "@include" && IsAggregationIncludeModifier(node))
+            return node;
+
         var includes = context.GetValidationResult().ReferencedIncludes;
         includes.Add(node.Term);
 
@@ -124,5 +127,17 @@ public class IncludeVisitor : ChainableMutatingQueryVisitor
     public static IQueryNode? Run(IQueryNode node, IDictionary<string, string> includes, IQueryVisitorContextWithIncludeResolver? context = null, ShouldSkipIncludeFunc? shouldSkipInclude = null)
     {
         return RunAsync(node, includes, context, shouldSkipInclude).GetAwaiter().GetResult();
+    }
+
+    private static bool IsAggregationIncludeModifier(TermNode node)
+    {
+        for (var parent = node.Parent; parent is not null; parent = parent.Parent)
+        {
+            // AssignOperationTypeVisitor moves the operation from Field to the operation type.
+            if (parent is GroupNode { Field.Length: > 0 } group)
+                return (group.GetOperationType() ?? group.Field) is AggregationType.Terms or AggregationType.TopHits;
+        }
+
+        return false;
     }
 }
