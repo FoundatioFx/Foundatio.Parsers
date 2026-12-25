@@ -9,6 +9,7 @@ using Foundatio.Parsers.ElasticQueries.Visitors;
 using Foundatio.Parsers.LuceneQueries;
 using Foundatio.Parsers.LuceneQueries.Extensions;
 using Foundatio.Parsers.LuceneQueries.Nodes;
+using Foundatio.Parsers.LuceneQueries.Visitors;
 using Foundatio.Xunit;
 using Xunit;
 
@@ -566,11 +567,14 @@ public class SyntaxCompatibilityTests : TestWithLoggingBase
         Assert.Empty(context.GetValidationResult().ReferencedIncludes);
     }
 
-    [Fact]
-    public async Task BuildAggregationsAsync_WithNamedIncludeInDateHistogram_AddsSavedMetric()
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(15)]
+    public async Task BuildAggregationsAsync_WithNamedIncludeInDateHistogram_AddsSavedMetric(int includePriority)
     {
         // Arrange
-        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseIncludes(_ => "max:price", priority: -1));
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseIncludes(_ => "max:price", priority: includePriority));
         var context = new ElasticQueryVisitorContext().SetIncludeResolver(_ => Task.FromResult<string?>("max:price"));
 
         // Act
@@ -581,6 +585,64 @@ public class SyntaxCompatibilityTests : TestWithLoggingBase
         var histogram = aggregations.ToDictionary()["date_created"];
         Assert.NotNull(histogram.Aggregations);
         Assert.NotNull(histogram.Aggregations["max_price"].Max);
+    }
+
+    [Theory]
+    [InlineData("@include:saved")]
+    [InlineData("@include:outer")]
+    public async Task BuildAggregationsAsync_WithNamedIncludeAtDefaultPriority_AddsSavedMetric(string expression)
+    {
+        // Arrange
+        Task<string?> Resolve(string name) => Task.FromResult<string?>(name is "outer" ? "@include:saved" : "max:price");
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseIncludes(Resolve));
+        var context = new ElasticQueryVisitorContext().SetIncludeResolver(Resolve);
+
+        // Act
+        var aggregations = await parser.BuildAggregationsAsync(expression, context);
+
+        // Assert
+        Assert.NotNull(aggregations);
+        var metric = Assert.Single(aggregations.ToDictionary());
+        Assert.Equal("max_price", metric.Key);
+        Assert.NotNull(metric.Value.Max);
+    }
+
+    [Fact]
+    public async Task ValidateAggregationsAsync_WithRestrictedOperationInNamedInclude_ReportsError()
+    {
+        // Arrange
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseIncludes(_ => "max:price"));
+        var context = new ElasticQueryVisitorContext();
+        context.SetIncludeResolver(_ => Task.FromResult<string?>("max:price"));
+        var options = new QueryValidationOptions();
+        options.RestrictedOperations.Add(AggregationType.Max);
+
+        // Act
+        var result = await parser.ValidateAggregationsAsync("date:(created @include:saved)", options, context);
+
+        // Assert
+        Assert.False(result.IsValid);
+        Assert.Contains(AggregationType.Max, result.Operations.Keys);
+        Assert.Contains("restricted from use", Assert.Single(result.ValidationErrors).Message);
+    }
+
+    [Theory]
+    [InlineData(QueryTypes.Query, true)]
+    [InlineData(QueryTypes.Sort, true)]
+    [InlineData(QueryTypes.Aggregation, false)]
+    public async Task UseIncludes_WithDefaultPriority_ExpandsEarlierOnlyInAggregations(string queryType, bool expectedUnexpanded)
+    {
+        // Arrange
+        var visitor = new IncludeRecordingVisitor();
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).AddVisitor(visitor).UseIncludes(_ => "max:price"));
+        var context = new ElasticQueryVisitorContext { QueryType = queryType };
+        context.SetIncludeResolver(_ => Task.FromResult<string?>("max:price"));
+
+        // Act
+        await parser.ParseAsync("@include:saved", context);
+
+        // Assert
+        Assert.Equal(expectedUnexpanded, visitor.FoundInclude);
     }
 
     [Theory]
@@ -786,4 +848,11 @@ public class SyntaxCompatibilityTests : TestWithLoggingBase
             if (defaultFields is not null)
                 c.SetDefaultFields(defaultFields);
         });
+
+    private sealed class IncludeRecordingVisitor : ChainableQueryVisitor
+    {
+        public bool FoundInclude { get; private set; }
+
+        public override void Visit(TermNode node, IQueryVisitorContext context) => FoundInclude |= node.Field is "@include";
+    }
 }

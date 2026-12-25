@@ -66,6 +66,31 @@ query = await parser.BuildQueryAsync("@include:active AND @include:recent");
 query = await parser.BuildQueryAsync("@include:active AND category:electronics");
 ```
 
+## With Aggregations
+
+An include can also hold saved aggregations. `UseIncludes` sets the resolver for search queries only, so set one on the context when you build aggregations:
+
+```csharp
+using Foundatio.Parsers.ElasticQueries;
+using Foundatio.Parsers.ElasticQueries.Visitors;
+using Foundatio.Parsers.LuceneQueries.Extensions;
+using Foundatio.Parsers.LuceneQueries.Visitors;
+
+var includes = new Dictionary<string, string> {
+    { "price-range", "min:price max:price" }
+};
+IncludeResolver resolver = name => Task.FromResult(includes.GetValueOrDefault(name));
+
+var parser = new ElasticQueryParser(c => c.UseIncludes(resolver));
+var context = new ElasticQueryVisitorContext();
+context.SetIncludeResolver(resolver);
+
+// Same as date:(created min:price max:price)
+var aggregations = await parser.BuildAggregationsAsync("date:(created @include:price-range)", context);
+```
+
+Includes must expand before the parser assigns aggregation operation types at priority 0. `UseIncludes` therefore runs at priority -1 for aggregations when its `priority` is 0 or higher; queries and sorts use the value you pass. If you add `IncludeVisitor` yourself with `AddVisitor` or `AddAggregationVisitor`, give it a priority below 0, or the included aggregations are silently dropped.
+
 ## Dynamic Include Resolution
 
 For includes stored in a database or external service:
