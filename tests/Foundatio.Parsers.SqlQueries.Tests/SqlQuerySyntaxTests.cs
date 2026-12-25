@@ -5,6 +5,9 @@ using System.Linq;
 using System.Linq.Dynamic.Core;
 using System.Threading.Tasks;
 using Foundatio.Parsers.LuceneQueries;
+using Foundatio.Parsers.LuceneQueries.Nodes;
+using Foundatio.Parsers.LuceneQueries.Visitors;
+using Foundatio.Parsers.SqlQueries.Extensions;
 using Foundatio.Parsers.SqlQueries.Visitors;
 using Foundatio.Parsers.Tests;
 using Foundatio.Xunit;
@@ -232,24 +235,193 @@ public class SqlQuerySyntaxTests : TestWithLoggingBase
         Assert.Contains(kind, error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
-    [Fact]
-    public Task ToDynamicLinqAsync_WithLongClauseList_ReturnsEveryClause()
+    [Theory]
+    [InlineData(" OR ")]
+    [InlineData(" AND ")]
+    public Task ToDynamicLinqAsync_WithLongClauseList_TranslatesEveryClause(string separator)
     {
         return SmallStack.RunAsync(async () =>
         {
             // Arrange
             const int clauseCount = 5000;
+            using var db = CreateContext();
             var parser = new SqlQueryParser(c => c.SetLoggerFactory(Log));
-            string query = String.Join(" OR ", Enumerable.Range(0, clauseCount).Select(i => $"Salary:{i}"));
+            string query = String.Join(separator, Enumerable.Range(0, clauseCount).Select(i => $"FullName:v{i}*"));
+
+            // Act
+            string predicate = await parser.ToDynamicLinqAsync(query, parser.GetContext(db.Employees.EntityType));
+            string sql = db.Employees.Where(parser.ParsingConfig, predicate).ToQueryString();
+
+            // Assert
+            Assert.Equal(clauseCount, sql.Split(" LIKE ").Length - 1);
+        });
+    }
+
+    [Fact]
+    public Task ToDynamicLinqAsync_WithRequiredClauseInLongList_ReturnsOnlyTheRequiredClause()
+    {
+        return SmallStack.RunAsync(async () =>
+        {
+            // Arrange
+            var parser = new SqlQueryParser(c => c.SetLoggerFactory(Log));
+            string query = String.Join(" OR ", Enumerable.Range(0, 20_000).Select(i => $"Salary:{i}")) + " OR +Salary:1";
 
             // Act
             string predicate = await parser.ToDynamicLinqAsync(query, CreateSalaryContext());
-            string requiredPredicate = await parser.ToDynamicLinqAsync($"{query} OR +Salary:1", CreateSalaryContext());
 
             // Assert
-            Assert.Equal(String.Join(" OR ", Enumerable.Range(0, clauseCount).Select(i => $"Salary = {i}")), predicate);
-            Assert.Equal("Salary = 1", requiredPredicate);
+            Assert.Equal("Salary = 1", predicate);
         });
+    }
+
+    [Theory]
+    [InlineData(SqlSearchOperator.Contains)]
+    [InlineData(SqlSearchOperator.StartsWith)]
+    public Task ToDynamicLinqAsync_WithLongPhrase_TranslatesEveryToken(SqlSearchOperator searchOperator)
+    {
+        return SmallStack.RunAsync(async () =>
+        {
+            // Arrange
+            const int tokenCount = 5000;
+            using var db = CreateContext();
+            var parser = new SqlQueryParser(c => c.SetLoggerFactory(Log)
+                .SetDefaultFields(["FullName"], searchOperator)
+                .SetSearchTokenizer(term => term.Tokens = term.Term.Split(' ').ToList()));
+            string query = $"\"{String.Join(' ', Enumerable.Range(0, tokenCount).Select(i => $"v{i}"))}\"";
+
+            // Act
+            string predicate = await parser.ToDynamicLinqAsync(query, parser.GetContext(db.Employees.EntityType));
+            string sql = db.Employees.Where(parser.ParsingConfig, predicate).ToQueryString();
+
+            // Assert
+            Assert.Equal(tokenCount, sql.Split(" LIKE ").Length - 1);
+        });
+    }
+
+    [Theory]
+    [InlineData(" OR ")]
+    [InlineData(" AND ")]
+    public async Task ToDynamicLinqAsync_WithLongClauseList_KeepsTheSameSql(string separator)
+    {
+        // Arrange
+        using var db = CreateContext();
+        var parser = new SqlQueryParser(c => c.SetLoggerFactory(Log));
+        string[] clauses = ["FullName:a*", "NOT CurrentCompanyId:1", "_missing_:CurrentCompanyId", "Salary:[1 TO 5]", "Companies.Name:b"];
+        string[] expectedClauses = ["FullName.StartsWith(\"a\")", "!(CurrentCompanyId = 1)", "CurrentCompanyId == null", "(Salary >= 1 AND Salary <= 5)", "Companies.Any(Name = \"b\")"];
+        string shortQuery = String.Join(separator, Enumerable.Repeat(clauses, 10).SelectMany(c => c));
+        string longQuery = String.Join(separator, Enumerable.Repeat(clauses, 30).SelectMany(c => c));
+        string shortPredicate = String.Join(separator, Enumerable.Repeat(expectedClauses, 10).SelectMany(c => c));
+        string longPredicate = String.Join(separator, Enumerable.Repeat(expectedClauses, 30).SelectMany(c => c));
+
+        // Act
+        string shortResult = await parser.ToDynamicLinqAsync(shortQuery, parser.GetContext(db.Employees.EntityType));
+        string longResult = await parser.ToDynamicLinqAsync(longQuery, parser.GetContext(db.Employees.EntityType));
+
+        // Assert
+        Assert.Equal(shortPredicate, shortResult);
+        Assert.NotEqual(longPredicate, longResult);
+        Assert.Equal(
+            db.Employees.Where(parser.ParsingConfig, longPredicate).ToQueryString(),
+            db.Employees.Where(parser.ParsingConfig, longResult).ToQueryString());
+    }
+
+    [Fact]
+    public Task ToDynamicLinqAsync_WithLongListsInNestedGroups_TranslatesEveryClause()
+    {
+        return SmallStack.RunAsync(async () =>
+        {
+            // Arrange
+            const int groupCount = 10;
+            const int listCount = 49;
+            using var db = CreateContext();
+            var parser = new SqlQueryParser(c => c.SetLoggerFactory(Log));
+            string list = String.Join(" OR ", Enumerable.Range(0, listCount).Select(i => $"FullName:v{i}*"));
+            string query = String.Concat(Enumerable.Repeat("((", groupCount)) + "Salary:1"
+                + String.Concat(Enumerable.Repeat($" OR {list}) AND Salary:1)", groupCount));
+
+            // Act
+            string predicate = await parser.ToDynamicLinqAsync(query, parser.GetContext(db.Employees.EntityType));
+            string sql = db.Employees.Where(parser.ParsingConfig, predicate).ToQueryString();
+
+            // Assert
+            Assert.Equal(listCount * groupCount, sql.Split(" LIKE ").Length - 1);
+        });
+    }
+
+    [Theory]
+    [InlineData("(", "Salary:1", ")")]
+    [InlineData("NOT (", "Salary:1", ")")]
+    [InlineData("Salary:2 AND (Salary:3 OR (", "Salary:1", "))")]
+    [InlineData("((", "Salary:1", ") AND Salary:2) OR Salary:3")]
+    [InlineData("Salary:1 AND Salary:2 AND (Salary:3 OR Salary:4 OR (", "Salary:1", "))")]
+    public Task ToDynamicLinqAsync_WithNestedGroups_RejectsOnlyWhatCouldOverflow(string open, string clause, string close)
+    {
+        return SmallStack.RunAsync(async () =>
+        {
+            // Arrange
+            const int maxDepth = 100;
+            int groupsPerRepeat = open.Count(c => c is '(');
+            using var db = CreateContext();
+            var parser = new SqlQueryParser(c => c.SetLoggerFactory(Log));
+            string allowed = Nest(maxDepth / groupsPerRepeat);
+            string tooDeep = Nest(maxDepth / groupsPerRepeat + 1);
+
+            // Act
+            string predicate = await parser.ToDynamicLinqAsync(allowed, parser.GetContext(db.Employees.EntityType));
+            string sql = db.Employees.Where(parser.ParsingConfig, predicate).ToQueryString();
+            var error = await Assert.ThrowsAsync<ValidationException>(() => parser.ToDynamicLinqAsync(tooDeep, parser.GetContext(db.Employees.EntityType)));
+
+            // Assert
+            Assert.Contains("[Salary]", sql, StringComparison.Ordinal);
+            Assert.Contains("nested too deeply", error.Message, StringComparison.Ordinal);
+
+            string Nest(int count) => String.Concat(Enumerable.Repeat(open, count)) + clause + String.Concat(Enumerable.Repeat(close, count));
+        });
+    }
+
+    [Fact]
+    public Task ToDynamicLinqAsync_WithNestedGroupsInListsOfFive_CountsOnlyRealLevels()
+    {
+        return SmallStack.RunAsync(async () =>
+        {
+            // Arrange: twelve groups of four levels, then 26 groups of two because their lists are split in half
+            const int maxGroups = 12 + 26;
+            using var db = CreateContext();
+            var parser = new SqlQueryParser(c => c.SetLoggerFactory(Log));
+
+            // Act
+            string predicate = await parser.ToDynamicLinqAsync(Nest(maxGroups), parser.GetContext(db.Employees.EntityType));
+            string sql = db.Employees.Where(parser.ParsingConfig, predicate).ToQueryString();
+            var error = await Assert.ThrowsAsync<ValidationException>(() => parser.ToDynamicLinqAsync(Nest(maxGroups + 1), parser.GetContext(db.Employees.EntityType)));
+
+            // Assert
+            Assert.Equal(maxGroups * 4, sql.Split(" LIKE ").Length - 1);
+            Assert.Contains("nested too deeply", error.Message, StringComparison.Ordinal);
+
+            static string Nest(int count) => Enumerable.Range(0, count).Aggregate("Salary:1", (query, i) =>
+                String.Join(i % 2 == 0 ? " AND " : " OR ", Enumerable.Range(0, 4).Select(clause => $"FullName:v{i}_{clause}*").Prepend($"({query})")));
+        });
+    }
+
+    [Theory]
+    [InlineData(" AND ")]
+    [InlineData(" OR ")]
+    public async Task ToDynamicLinqAsync_WithCustomQueryInLongList_KeepsItTogether(string separator)
+    {
+        // Arrange
+        using var db = CreateContext();
+        var parser = new SqlQueryParser(c => c.SetLoggerFactory(Log).AddVisitor(new CustomSalaryVisitor()));
+        string clauses = String.Join(separator, Enumerable.Range(0, 30).Select(i => $"FullName:v{i}*"));
+        string expectedClauses = String.Join(separator, Enumerable.Range(0, 30).Select(i => $"FullName.StartsWith(\"v{i}\")"));
+        string expectedPredicate = $"{expectedClauses}{separator}(Salary = 1 OR Salary = 2){separator}{expectedClauses}";
+
+        // Act
+        string predicate = await parser.ToDynamicLinqAsync($"{clauses}{separator}Salary:1{separator}{clauses}", parser.GetContext(db.Employees.EntityType));
+
+        // Assert
+        Assert.Equal(
+            db.Employees.Where(parser.ParsingConfig, expectedPredicate).ToQueryString(),
+            db.Employees.Where(parser.ParsingConfig, predicate).ToQueryString());
     }
 
     [Fact]
@@ -263,7 +435,7 @@ public class SqlQuerySyntaxTests : TestWithLoggingBase
 
             // Act & Assert
             Assert.NotNull(node);
-            await Assert.ThrowsAsync<InsufficientExecutionStackException>(() => GenerateSqlVisitor.RunAsync(node, CreateSalaryContext()));
+            await Assert.ThrowsAsync<ValidationException>(() => GenerateSqlVisitor.RunAsync(node, CreateSalaryContext()));
         });
     }
 
@@ -275,4 +447,13 @@ public class SqlQuerySyntaxTests : TestWithLoggingBase
     private static SampleContext CreateContext() => new(new DbContextOptionsBuilder<SampleContext>()
         .UseSqlServer()
         .Options);
+
+    private sealed class CustomSalaryVisitor : ChainableQueryVisitor
+    {
+        public override void Visit(TermNode node, IQueryVisitorContext context)
+        {
+            if (node.Field is "Salary")
+                node.SetQuery("Salary = 1 OR Salary = 2");
+        }
+    }
 }
