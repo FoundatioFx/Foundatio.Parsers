@@ -20,20 +20,48 @@ public class CombineQueriesVisitorTests : TestWithLoggingBase
     public CombineQueriesVisitorTests(ITestOutputHelper output) : base(output) { }
 
     [Theory]
-    [InlineData(" OR ")]
-    [InlineData(" AND ")]
-    public async Task BuildQueryAsync_WithLongClauseList_AllocatesInProportionToClauseCount(string separator)
+    [InlineData(" OR ", "f:v", "f:v")]
+    [InlineData(" OR ", "f:v", "NOT f:v")]
+    [InlineData(" OR ", "f:v", "(f:v AND f:w)")]
+    [InlineData(" OR ", "f:v", "(f:v OR f:w)")]
+    [InlineData(" OR ", "f:v", "(f:v OR f:w)^2")]
+    [InlineData(" AND ", "f:v", "f:v")]
+    [InlineData(" AND ", "f:v", "NOT f:v")]
+    [InlineData(" AND ", "f:v", "(f:v AND f:w)")]
+    [InlineData(" AND ", "f:v", "(f:v OR f:w)")]
+    [InlineData(" ", "+f:v", "-f:v")]
+    public async Task BuildQueryAsync_WithLongClauseList_AllocatesInProportionToClauseCount(string separator, string evenClause, string oddClause)
     {
         // Arrange
         var parser = CreateParser();
-        await MeasureAsync(parser, CreateQuery(100, separator));
+        await MeasureAsync(parser, CreateQuery(100));
 
         // Act
-        var small = await MeasureAsync(parser, CreateQuery(1000, separator));
-        var large = await MeasureAsync(parser, CreateQuery(4000, separator));
+        var small = await MeasureAsync(parser, CreateQuery(1000));
+        var large = await MeasureAsync(parser, CreateQuery(4000));
 
         // Assert
         Assert.InRange(large.Allocated / (double)small.Allocated, 3.5, 4.5);
+
+        string CreateQuery(int count) => String.Join(separator, Enumerable.Range(0, count).Select(index => index % 2 is 0 ? evenClause : oddClause));
+    }
+
+    [Theory]
+    [InlineData("f:1 OR NOT f:2 OR f:3 OR NOT f:4", new[] { "f:1", "f:3", "NOT f:4", "NOT f:2" })]
+    [InlineData("f:1 OR (f:2 OR f:3) OR f:4", new[] { "f:1", "f:2", "f:3", "f:4" })]
+    [InlineData("(f:1 OR f:2) OR NOT f:3 OR f:4 OR (f:5 OR f:6)", new[] { "f:1", "f:2", "f:4", "f:5", "f:6", "NOT f:3" })]
+    [InlineData("f:1 AND NOT f:2 AND f:3 AND NOT f:4", new[] { "f:1", "NOT f:2", "f:3", "NOT f:4" })]
+    [InlineData("f:1 AND (f:2 AND f:3) AND f:4", new[] { "f:1", "f:2", "f:3", "f:4" })]
+    public async Task BuildQueryAsync_WithMixedClauses_KeepsClauseOrder(string query, string[] expected)
+    {
+        // Arrange
+        var parser = CreateParser();
+
+        // Act
+        var result = await parser.BuildQueryAsync(query);
+
+        // Assert
+        Assert.Equal(expected, GetTerms(result));
     }
 
     [Fact]
@@ -192,9 +220,12 @@ public class CombineQueriesVisitorTests : TestWithLoggingBase
 
     private static IEnumerable<string> GetTerms(Query query)
     {
-        return query.Term is { } term
-            ? [$"{term.Field}:{term.Value}"]
-            : (query.Bool!.Should ?? query.Bool.Filter)!.SelectMany(GetTerms);
+        if (query.Term is { } term)
+            return [$"{term.Field}:{term.Value}"];
+
+        return query.Bool!.MustNot is { } excluded
+            ? excluded.SelectMany(GetTerms).Select(clause => $"NOT {clause}")
+            : (query.Bool.Should ?? query.Bool.Filter)!.SelectMany(GetTerms);
     }
 
     private static Task<(long Allocated, TimeSpan Elapsed)> MeasureAsync(ElasticQueryParser parser, string query)

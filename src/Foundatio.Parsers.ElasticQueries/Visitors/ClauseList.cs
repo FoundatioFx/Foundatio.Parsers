@@ -6,16 +6,19 @@ using Elastic.Clients.Elasticsearch.QueryDsl;
 namespace Foundatio.Parsers.ElasticQueries.Visitors;
 
 /// <summary>
-/// A list that can be extended at the front without copying it or changing the original. Every clause of
+/// A list that can be extended at both ends without copying it or changing the original. Every clause of
 /// <c>a OR b OR c</c> is one level deeper in the tree, so copying the list at every level would make long lists slow.
 /// </summary>
 internal sealed class ClauseList : ICollection<Query>
 {
+    // The clauses are the ones from _first in order, followed by the ones from _last in reverse order.
     private Link? _first;
+    private Link? _last;
 
-    private ClauseList(Link? first, int count)
+    private ClauseList(Link? first, Link? last, int count)
     {
         _first = first;
+        _last = last;
         Count = count;
     }
 
@@ -23,11 +26,18 @@ internal sealed class ClauseList : ICollection<Query>
 
     public bool IsReadOnly => false;
 
-    public static ClauseList Prepend(Query clause, ICollection<Query> clauses)
+    /// <summary>Joins two lists by adding the shorter one to the longer one.</summary>
+    public static ClauseList Concat(ICollection<Query> left, ICollection<Query> right)
     {
-        var rest = clauses as ClauseList ?? Create(clauses);
+        int count = left.Count + right.Count;
+        if (left.Count > right.Count)
+        {
+            var start = left as ClauseList ?? Create(left);
+            return new ClauseList(start._first, AddLinks(start._last, right), count);
+        }
 
-        return new ClauseList(new Link(clause, rest._first), rest.Count + 1);
+        var end = right as ClauseList ?? Create(right);
+        return new ClauseList(AddLinks(end._first, left.Reverse()), end._last, count);
     }
 
     public void Add(Query item) => ReplaceWith([.. this, item]);
@@ -55,24 +65,36 @@ internal sealed class ClauseList : ICollection<Query>
     {
         for (var link = _first; link is not null; link = link.Next)
             yield return link.Clause;
+
+        if (_last is null)
+            yield break;
+
+        var addedLast = new Stack<Query>();
+        for (var link = _last; link is not null; link = link.Next)
+            addedLast.Push(link.Clause);
+
+        foreach (var clause in addedLast)
+            yield return clause;
     }
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
-    private static ClauseList Create(IEnumerable<Query> clauses)
-    {
-        var list = new ClauseList(null, 0);
-        foreach (var clause in clauses.Reverse())
-            list = new ClauseList(new Link(clause, list._first), list.Count + 1);
+    private static ClauseList Create(ICollection<Query> clauses) => new(AddLinks(null, clauses.Reverse()), null, clauses.Count);
 
-        return list;
+    private static Link? AddLinks(Link? link, IEnumerable<Query> clauses)
+    {
+        foreach (var clause in clauses)
+            link = new Link(clause, link);
+
+        return link;
     }
 
     // Links are never changed, because other lists can contain them.
-    private void ReplaceWith(IEnumerable<Query> clauses)
+    private void ReplaceWith(ICollection<Query> clauses)
     {
         var list = Create(clauses);
         _first = list._first;
+        _last = null;
         Count = list.Count;
     }
 

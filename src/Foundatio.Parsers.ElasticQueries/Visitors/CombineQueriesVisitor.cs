@@ -280,45 +280,51 @@ public class CombineQueriesVisitor : ChainableQueryVisitor
         if (op is GroupOperator.And)
         {
             if (!useScoring)
-            {
-                if (left.Bool is null && right.IsFilterOnlyBoolQuery())
-                    return new BoolQuery { Filter = ClauseList.Prepend(left, right.Bool!.Filter!) };
-
-                var filters = new List<Query>();
-                AddToFilterList(filters, left);
-                AddToFilterList(filters, right);
-                return new BoolQuery { Filter = filters };
-            }
+                return new BoolQuery { Filter = ClauseList.Concat(GetFilterClauses(left), GetFilterClauses(right)) };
 
             return left & right;
         }
 
         if (op is GroupOperator.Or)
-        {
-            if (left.Bool is null && right.Bool is { Should: { Count: > 0 } clauses, Must: null, Filter: null, MustNot: null, MinimumShouldMatch: null, Boost: null, QueryName: null })
-                return new BoolQuery { Should = ClauseList.Prepend(left, clauses) };
-
-            return left | right;
-        }
+            return new BoolQuery { Should = CombineShouldClauses(left, right) };
 
         return left;
     }
 
-    private static void AddToFilterList(List<Query> filters, Query? query)
+    private static ICollection<Query> GetFilterClauses(Query query)
     {
-        if (query is null)
-            return;
-
-        if (query.IsFilterOnlyBoolQuery() && query.Bool is { Filter: { } existingFilters })
-        {
-            filters.AddRange(existingFilters);
-        }
-        else
-        {
-            filters.Add(query);
-        }
+        return query.IsFilterOnlyBoolQuery() ? query.Bool!.Filter! : [query];
     }
 
+    /// <summary>
+    /// Creates the same clauses as the <c>|</c> operator of the client, which copies them every time. That includes its
+    /// order: a bool query it can't merge, such as an excluded clause, goes after the clauses on its right.
+    /// </summary>
+    private static ClauseList CombineShouldClauses(Query left, Query right)
+    {
+        bool isLeftMerged = HasOnlyShouldClauses(left);
+        bool isRightMerged = HasOnlyShouldClauses(right);
+        ICollection<Query> leftClauses = isLeftMerged ? left.Bool!.Should! : [left];
+        ICollection<Query> rightClauses = isRightMerged ? right.Bool!.Should! : [right];
+
+        return isRightMerged && !isLeftMerged && left.Bool is not null
+            ? ClauseList.Concat(rightClauses, leftClauses)
+            : ClauseList.Concat(leftClauses, rightClauses);
+    }
+
+    private static bool HasOnlyShouldClauses(Query query)
+    {
+        return query.Bool is
+        {
+            Should.Count: > 0,
+            Must: null or { Count: 0 },
+            Filter: null or { Count: 0 },
+            MustNot: null or { Count: 0 },
+            MinimumShouldMatch: null,
+            Boost: null,
+            QueryName: null or ""
+        };
+    }
 
     private static Query ApplyNestedFilter(Query query, Query? filter)
     {
