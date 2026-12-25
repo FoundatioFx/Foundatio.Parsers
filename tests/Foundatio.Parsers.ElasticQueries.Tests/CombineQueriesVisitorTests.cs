@@ -37,29 +37,28 @@ public class CombineQueriesVisitorTests : TestWithLoggingBase
     }
 
     [Fact]
-    public async Task BuildQueryAsync_WithLongListInGroup_TakesTimeInProportionToClauseCount()
+    public async Task BuildQueryAsync_WithFieldOnLongList_TakesAboutAsLongAsFieldOnEveryClause()
     {
         // Arrange
-        const int factor = 8;
+        const int clauseCount = 6000;
         var parser = CreateParser();
-        string shortList = CreateGroup(1500);
-        string longList = CreateGroup(1500 * factor);
-        var fastestShort = TimeSpan.MaxValue;
-        var fastestLong = TimeSpan.MaxValue;
+        string fieldOnList = $"f:({String.Join(" OR ", Enumerable.Range(0, clauseCount).Select(index => $"v{index}"))})";
+        string fieldOnClauses = $"({String.Join(" OR ", Enumerable.Range(0, clauseCount).Select(index => $"f:v{index}"))})";
+        var fastestOnList = TimeSpan.MaxValue;
+        var fastestOnClauses = TimeSpan.MaxValue;
 
         // Act
         for (int run = 0; run < 5; run++)
         {
-            var onShort = await MeasureAsync(parser, shortList);
-            var onLong = await MeasureAsync(parser, longList);
-            fastestShort = onShort.Elapsed < fastestShort ? onShort.Elapsed : fastestShort;
-            fastestLong = onLong.Elapsed < fastestLong ? onLong.Elapsed : fastestLong;
+            var onList = await MeasureAsync(parser, fieldOnList);
+            var onClauses = await MeasureAsync(parser, fieldOnClauses);
+            fastestOnList = onList.Elapsed < fastestOnList ? onList.Elapsed : fastestOnList;
+            fastestOnClauses = onClauses.Elapsed < fastestOnClauses ? onClauses.Elapsed : fastestOnClauses;
         }
 
-        // Assert: time per clause grows with the list if a visitor searches the whole list again for every clause.
-        Assert.InRange(fastestLong / fastestShort / factor, 0, 5);
-
-        static string CreateGroup(int count) => $"f:({String.Join(" OR ", Enumerable.Range(0, count).Select(index => $"v{index}"))})";
+        // Assert: only clauses without a field need the field of the list, and must not search the whole list for it. Both
+        // lists have the same length because garbage collection takes longer per clause in a longer list.
+        Assert.InRange(fastestOnList / fastestOnClauses, 0, 3);
     }
 
     [Fact]

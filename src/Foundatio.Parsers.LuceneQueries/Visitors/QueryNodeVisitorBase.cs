@@ -18,15 +18,24 @@ public abstract class QueryNodeVisitorBase : IQueryNodeVisitor
     {
         var visitorContext = context as QueryVisitorContext;
         var scope = visitorContext?.GetScope(node);
+        bool isOutermost = visitorContext is { HasCurrentGroup: false };
 
-        foreach (var child in node.Children)
+        try
         {
-            visitorContext?.SetCurrentGroup(node, scope);
-            await VisitAsync(child, context).AnyContext();
+            foreach (var child in node.Children)
+            {
+                visitorContext?.SetCurrentGroup(node, scope);
+                await VisitAsync(child, context).AnyContext();
+            }
         }
-
-        // Visiting a child group replaced the current group.
-        visitorContext?.SetCurrentGroup(node, scope);
+        finally
+        {
+            // Visiting a child group replaced the current group. The tree can change once the whole visit is over.
+            if (isOutermost)
+                visitorContext?.ClearCurrentGroup();
+            else
+                visitorContext?.SetCurrentGroup(node, scope);
+        }
     }
 
     public virtual void Visit(TermNode node, IQueryVisitorContext context) { }

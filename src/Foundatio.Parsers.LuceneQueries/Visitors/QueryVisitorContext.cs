@@ -18,6 +18,8 @@ public class QueryVisitorContext : IQueryVisitorContext, IQueryVisitorContextWit
     private GroupNode? _currentGroup;
     private GroupNode? _currentScope;
 
+    internal bool HasCurrentGroup => _currentGroup is not null;
+
     /// <summary>
     /// Remembers the scope of the group whose children are visited next. A term in a long list can be thousands of groups
     /// below its scope, so searching for it again for every term would make long lists slow.
@@ -26,6 +28,12 @@ public class QueryVisitorContext : IQueryVisitorContext, IQueryVisitorContextWit
     {
         _currentGroup = group;
         _currentScope = scope;
+    }
+
+    internal void ClearCurrentGroup()
+    {
+        _currentGroup = null;
+        _currentScope = null;
     }
 
     /// <summary>Gets the closest group that has parentheses or is the root, like <see cref="QueryNodeExtensions.GetGroupNode"/>.</summary>

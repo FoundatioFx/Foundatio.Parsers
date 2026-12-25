@@ -271,6 +271,24 @@ public class QueryNodeExtensionsTests
     }
 
     [Fact]
+    public async Task GetDefaultFields_WhenGroupIsChangedAfterVisit_UsesNewScope()
+    {
+        // Arrange
+        var root = (GroupNode)(await new LuceneQueryParser().ParseAsync("f:(a OR b OR c OR d)"))!;
+        var middle = (GroupNode)((GroupNode)root.Left!).Right!;
+        var last = (GroupNode)middle.Right!;
+        var context = new QueryVisitorContext();
+        await new DefaultFieldsVisitor().AcceptAsync(last, context);
+
+        // Act
+        middle.HasParens = true;
+        middle.Field = "x";
+
+        // Assert
+        Assert.Equal(["x"], context.GetDefaultFields(last.Left!)!);
+    }
+
+    [Fact]
     public async Task GetDefaultFields_WhenGroupIsChangedAfterItsChildren_UsesNewScope()
     {
         // Arrange
