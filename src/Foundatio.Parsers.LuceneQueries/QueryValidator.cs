@@ -112,7 +112,7 @@ public class QueryValidator
             if (context is null)
                 context = new QueryVisitorContext();
 
-            options ??= new QueryValidationOptions();
+            options ??= context.GetValidationOptions();
             options.ShouldThrow = true;
             context.SetValidationOptions(options);
 

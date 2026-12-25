@@ -486,6 +486,19 @@ public class QueryValidatorTests : TestWithLoggingBase
     }
 
     [Fact]
+    public async Task ValidateQueryAndThrowAsync_WithOptionsOnContext_AppliesOptions()
+    {
+        // Arrange
+        var context = new QueryVisitorContext { ValidationOptions = new QueryValidationOptions { AllowedMaxClauseCount = 2 } };
+
+        // Act
+        var exception = await Assert.ThrowsAsync<QueryValidationException>(() => QueryValidator.ValidateQueryAndThrowAsync("a b c", context: context));
+
+        // Assert
+        Assert.Equal("Invalid query: Query has a clause count greater than the allowed maximum 2.", exception.Message);
+    }
+
+    [Fact]
     public async Task RunAsync_WithRootThatOverridesAcceptAsync_ValidatesTheNodeItForwardsTo()
     {
         // Arrange
