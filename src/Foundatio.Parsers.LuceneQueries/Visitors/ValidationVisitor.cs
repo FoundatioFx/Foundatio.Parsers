@@ -136,7 +136,7 @@ public class ValidationVisitor : ChainableQueryVisitor
     {
         var validationResult = context.GetValidationResult();
         validationResult.ClauseCount = 0;
-        await VisitAsync(node, context).AnyContext();
+        await node.AcceptAsync(this, context).AnyContext();
         validationResult.QueryType = context.QueryType;
         await ApplyQueryRestrictions(context).AnyContext();
 

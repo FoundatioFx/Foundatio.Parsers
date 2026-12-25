@@ -487,7 +487,7 @@ catch (ParseException ex)
 
 `ToDynamicLinqAsync` accepts long clause lists. It throws a `ValidationException` when parentheses are nested too deeply, and an `InsufficientExecutionStackException` when a query without parentheses switches between `AND` and `OR` too many times. Dynamic LINQ and EF Core then recurse over the result themselves, and a stack overflow there ends the process. On a 1.5 MB stack this starts at about 1,100 clauses or 350 nested groups, and earlier on Windows, where the default is 1 MB.
 
-Limit untrusted queries before running them, for example by setting `AllowedMaxClauseCount` and `AllowedMaxNodeDepth` in the context's `ValidationOptions`.
+Limit untrusted queries before running them, for example by setting `AllowedMaxClauseCount` and `AllowedMaxNodeDepth` in the `ValidationOptions` of the context that `GetContext` returns. `GetContext` replaces the options set on the parser.
 
 ### Field Not Found
 

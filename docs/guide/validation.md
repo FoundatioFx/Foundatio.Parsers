@@ -203,7 +203,7 @@ var result = await QueryValidator.ValidateQueryAsync(query, options);
 
 Set this for untrusted queries. The time and memory needed to build a query grow faster than the number of clauses, and `AllowedMaxNodeDepth` only counts parentheses, so it doesn't limit a long list. Validation stops at the first clause over the limit, and the visitors that run after it are skipped.
 
-Included clauses count too, because includes are expanded before validation. If you pass `UseIncludes` a priority of 30 or higher, includes are expanded after validation and none of the validation options apply to them.
+Included clauses count too, because includes are expanded before validation. If you pass `UseIncludes` a priority of 30 or higher, includes are expanded after validation. The clause limit and most other options then don't cover them when a query is built.
 
 ## Unresolved Field Handling
 

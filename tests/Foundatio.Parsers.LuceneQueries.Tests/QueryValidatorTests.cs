@@ -1,5 +1,6 @@
 ﻿using System.Threading.Tasks;
 using Foundatio.Parsers.LuceneQueries.Extensions;
+using Foundatio.Parsers.LuceneQueries.Nodes;
 using Foundatio.Parsers.LuceneQueries.Visitors;
 using Foundatio.Xunit;
 using Microsoft.Extensions.Logging;
@@ -482,5 +483,27 @@ public class QueryValidatorTests : TestWithLoggingBase
         // Assert
         Assert.Equal("Invalid query: Query has a clause count greater than the allowed maximum 2.", validateException.Message);
         Assert.Equal(validateException.Message, throwException.Message);
+    }
+
+    [Fact]
+    public async Task RunAsync_WithRootThatOverridesAcceptAsync_ValidatesTheNodeItForwardsTo()
+    {
+        // Arrange
+        var options = new QueryValidationOptions();
+        options.RestrictedFields.Add("secret");
+        var node = new ForwardingGroupNode(new LuceneQueryParser().Parse("secret:1"));
+
+        // Act
+        var result = await ValidationVisitor.RunAsync(node, options);
+
+        // Assert
+        Assert.False(result.IsValid);
+        Assert.Contains("secret", result.Message);
+        Assert.Equal(1, result.ClauseCount);
+    }
+
+    private sealed class ForwardingGroupNode(IQueryNode target) : GroupNode
+    {
+        public override Task<IQueryNode?> AcceptAsync(IQueryNodeVisitor visitor, IQueryVisitorContext context) => target.AcceptAsync(visitor, context);
     }
 }
