@@ -12,21 +12,13 @@ internal static class SmallStack
 {
     public static Task RunAsync(Func<Task> action)
     {
-        return RunAsync(async () =>
-        {
-            await action();
-            return true;
-        });
-    }
-
-    public static Task<T> RunAsync<T>(Func<Task<T>> action)
-    {
-        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
         {
             try
             {
-                completion.SetResult(action().GetAwaiter().GetResult());
+                action().GetAwaiter().GetResult();
+                completion.SetResult();
             }
             catch (Exception ex)
             {

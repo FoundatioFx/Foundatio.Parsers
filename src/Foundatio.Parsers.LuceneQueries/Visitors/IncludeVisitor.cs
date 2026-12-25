@@ -59,7 +59,7 @@ public class IncludeVisitor : ChainableMutatingQueryVisitor
             GroupNode result;
             try
             {
-                var parsed = await _parser.ParseAsync(includedQuery).AnyContext()
+                var parsed = await ParseAsync(includedQuery).AnyContext()
                     ?? throw new InvalidOperationException($"Parser returned null for included query: {includedQuery}");
                 result = (GroupNode)parsed;
                 result.HasParens = true;
@@ -95,6 +95,19 @@ public class IncludeVisitor : ChainableMutatingQueryVisitor
             context.GetValidationResult().UnresolvedIncludes.Add(node.Term);
 
             return node;
+        }
+    }
+
+    private Task<IQueryNode?> ParseAsync(string query)
+    {
+        try
+        {
+            return _parser.ParseAsync(query);
+        }
+        catch (FormatException ex) when (ex.InnerException is InsufficientExecutionStackException)
+        {
+            // Visiting a long query can leave less stack than the parser needs for a single group.
+            return StackGuard.RunOnNewStack(() => _parser.ParseAsync(query));
         }
     }
 
