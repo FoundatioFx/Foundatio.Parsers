@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -121,6 +122,48 @@ public class DeepQueryTests : TestWithLoggingBase
     }
 
     [Fact]
+    public Task RunAsync_WithParenthesesInEveryInclude_ParsesEveryInclude()
+    {
+        return SmallStack.RunAsync(async () =>
+        {
+            // Arrange
+            const int includeCount = 1500;
+            var includes = Enumerable.Range(1, includeCount).ToDictionary(i => $"i{i}", i => i < includeCount ? $"(a:{i} OR @include:i{i + 1})" : "(a:end)");
+            includes["x"] = "(p:1 OR q:2)";
+            var listContext = new QueryVisitorContext();
+            var chainContext = new QueryVisitorContext();
+
+            // Act
+            var list = await IncludeVisitor.RunAsync(new LuceneQueryParser().Parse(String.Join(" OR ", Enumerable.Repeat("@include:x", includeCount))), includes, listContext);
+            var chain = await IncludeVisitor.RunAsync(new LuceneQueryParser().Parse("@include:i1"), includes, chainContext);
+
+            // Assert
+            Assert.True(listContext.IsValid(), listContext.GetValidationMessage());
+            Assert.True(chainContext.IsValid(), chainContext.GetValidationMessage());
+            Assert.DoesNotContain("@include", list?.ToString());
+            Assert.DoesNotContain("@include", chain?.ToString());
+        });
+    }
+
+    [Fact]
+    public Task RunAsync_WithTooManyParenthesesInInclude_ReturnsValidationError()
+    {
+        return SmallStack.RunAsync(async () =>
+        {
+            // Arrange
+            var includes = new Dictionary<string, string> { ["x"] = new string('(', 100_000) + "a" + new string(')', 100_000) };
+            var context = new QueryVisitorContext();
+
+            // Act
+            await IncludeVisitor.RunAsync(new LuceneQueryParser().Parse("@include:x"), includes, context);
+
+            // Assert
+            Assert.False(context.IsValid());
+            Assert.Contains("nested too deeply", context.GetValidationMessage());
+        });
+    }
+
+    [Fact]
     public Task ParseAsync_WithNestedParentheses_ParsesOrThrowsFormatException()
     {
         return SmallStack.RunAsync(async () =>
@@ -139,6 +182,7 @@ public class DeepQueryTests : TestWithLoggingBase
             Assert.False(invalid.IsValid);
             Assert.Contains("nested too deeply", invalid.Message);
             Assert.Contains("nested too deeply", exception.Message);
+            Assert.NotNull(exception.Data["cursor"]);
         });
     }
 

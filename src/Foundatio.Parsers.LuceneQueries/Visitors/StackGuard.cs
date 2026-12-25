@@ -16,26 +16,31 @@ internal static class StackGuard
 {
     private const int NewStackSize = 16 * 1024 * 1024;
 
+    public static TTask VisitOnNewStack<TTask>(Func<GroupNode, IQueryVisitorContext, TTask> visit, GroupNode node, IQueryVisitorContext context) where TTask : Task
+    {
+        return RunOnNewStack(() => visit(node, context));
+    }
+
     /// <summary>
-    /// Visits the group on a new thread and waits for it. Waiting keeps the visit synchronous. Awaiting it would
+    /// Runs the action on a new thread and waits for it. Waiting keeps the visit synchronous. Awaiting it would
     /// need a free thread pool thread to continue, and callers that block on a visit can be holding all of them.
     /// </summary>
-    public static TTask VisitOnNewStack<TTask>(Func<GroupNode, IQueryVisitorContext, TTask> visit, GroupNode node, IQueryVisitorContext context) where TTask : Task
+    public static TTask RunOnNewStack<TTask>(Func<TTask> action) where TTask : Task
     {
         TTask? result = null;
         ExceptionDispatchInfo? exception = null;
-        var thread = new Thread(Visit, NewStackSize) { IsBackground = true };
+        var thread = new Thread(Run, NewStackSize) { IsBackground = true };
         thread.Start();
         thread.Join();
         exception?.Throw();
 
         return result!;
 
-        void Visit()
+        void Run()
         {
             try
             {
-                result = visit(node, context);
+                result = action();
             }
             catch (Exception ex)
             {

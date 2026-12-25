@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Foundatio.Parsers.LuceneQueries.Nodes;
 using Foundatio.Parsers.LuceneQueries.Visitors;
+using Pegasus.Common;
 
 namespace Foundatio.Parsers.LuceneQueries;
 
@@ -17,6 +19,17 @@ public partial class LuceneQueryParser : IQueryParser
     public IQueryNode? Parse(string query, IQueryVisitorContext? context)
     {
         return ParseAsync(query, context).GetAwaiter().GetResult();
+    }
+
+    private static bool EnsureSufficientStack(Cursor cursor)
+    {
+        if (RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            return true;
+
+        // The inner exception tells callers that the same query can still parse on a larger stack.
+        var exception = new FormatException("Group expressions are nested too deeply", new InsufficientExecutionStackException());
+        exception.Data["cursor"] = cursor;
+        throw exception;
     }
 
     private readonly record struct NodeClause(IQueryNode Node, GroupOperator Operator);
