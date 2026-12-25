@@ -125,6 +125,10 @@ internal sealed class MappingCache : IDisposable
 
             if (isOwner)
                 StartLoad(operation!);
+            else if (TryJoinWithSynchronousLoad(operation!))
+                // The async load can need a thread pool thread to finish, and callers blocked on it can hold all of
+                // them. The first of those callers loads the mapping itself instead of waiting.
+                Fetch(operation!);
 
             MappingRefreshResult result;
             if (isOwner)
@@ -244,6 +248,19 @@ internal sealed class MappingCache : IDisposable
         }
     }
 
+    private bool TryJoinWithSynchronousLoad(MappingLoadOperation operation)
+    {
+        lock (_stateLock)
+        {
+            if (_getServerMapping is null || !operation.PreferAsync || operation.HasSynchronousLoad || !ReferenceEquals(_inFlightLoad, operation))
+                return false;
+
+            operation.HasSynchronousLoad = true;
+            operation.RunningLoaders++;
+            return true;
+        }
+    }
+
     private void StartLoad(MappingLoadOperation operation)
     {
         if (operation.PreferAsync && _getServerMappingAsync is not null)
@@ -347,12 +364,18 @@ internal sealed class MappingCache : IDisposable
 
         lock (_stateLock)
         {
+            operation.RunningLoaders--;
+
             if (_disposed || Current.Version != operation.ExpectedVersion)
             {
                 result = MappingRefreshResult.Superseded;
             }
             else if (mapping is null)
             {
+                // The other loader can still succeed, so only the last one to finish may report a failure.
+                if (operation.RunningLoaders > 0)
+                    return;
+
                 RecordLoadAttempt();
                 result = MappingRefreshResult.Unavailable;
             }
@@ -426,6 +449,12 @@ internal sealed class MappingCache : IDisposable
         public bool ArmThrottleOnSuccess { get; }
 
         public bool PreferAsync { get; }
+
+        /// <summary>Whether a synchronous caller has also loaded the mapping for this async load. Guarded by the cache's state lock.</summary>
+        public bool HasSynchronousLoad { get; set; }
+
+        /// <summary>The loaders that have not finished yet. Guarded by the cache's state lock.</summary>
+        public int RunningLoaders { get; set; } = 1;
 
         public Task<MappingRefreshResult> Task => _completion.Task;
 
