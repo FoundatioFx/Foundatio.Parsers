@@ -402,6 +402,10 @@ public override async Task VisitAsync(GroupNode node, IQueryVisitorContext conte
 }
 ```
 
+The base implementation also keeps long or deeply nested queries from overflowing the stack. A visitor that walks the children itself gets the same protection by calling `child.AcceptAsync(this, context)`. A visitor that calls its own `VisitAsync` override directly is not protected, and neither is code that recurses over nodes without a visitor.
+
+Very long queries continue on a second thread while the calling thread waits, so visitors shouldn't rely on thread-local state or on locks held by the caller. Async-local values are available there unless the caller suppressed `ExecutionContext` flow. Blocking on a visit, for example with `Run`, is safe unless a visitor or resolver waits for real asynchronous work such as a network call. As in any .NET code, that work needs a free thread pool thread to finish.
+
 ### 2. Handle Null Fields
 
 ```csharp
