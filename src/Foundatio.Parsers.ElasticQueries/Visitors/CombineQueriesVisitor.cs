@@ -92,10 +92,7 @@ public class CombineQueriesVisitor : ChainableQueryVisitor
             if (child.IsExcluded())
                 q = !q;
 
-            bool isImplicitGroup = child is GroupNode childGroup && RequiredQueryBuilder.HasNoModifiers(childGroup);
-            container = isImplicitGroup
-                ? CombineWithList(container, q, op, useScoring)
-                : Combine(container, q, op, useScoring);
+            container = Combine(container, q, op, useScoring);
         }
 
         // Build nested queries per path, then nest child paths inside parent paths
@@ -272,35 +269,6 @@ public class CombineQueriesVisitor : ChainableQueryVisitor
         }
     }
 
-    /// <summary>
-    /// Adds a clause in front of the list built for the rest of the clauses. Each clause of <c>a OR b OR c</c> is one level
-    /// deeper in the tree, so copying the list at every level would make long lists slow. Only a <see cref="ClauseList"/>
-    /// is changed: other lists can belong to a query that a custom visitor shares.
-    /// </summary>
-    private static Query? CombineWithList(Query? left, Query? right, GroupOperator op, bool useScoring)
-    {
-        if (left is null || left.Bool is not null || right?.Bool is not { } rightBool)
-            return Combine(left, right, op, useScoring);
-
-        if (op is GroupOperator.Or && rightBool is { Should.Count: > 0, Must: null, Filter: null, MustNot: null, MinimumShouldMatch: null, Boost: null, QueryName: null })
-            return new BoolQuery { Should = Prepend(left, rightBool.Should) };
-
-        if (op is GroupOperator.And && !useScoring && right.IsFilterOnlyBoolQuery())
-            return new BoolQuery { Filter = Prepend(left, rightBool.Filter!) };
-
-        return Combine(left, right, op, useScoring);
-    }
-
-    private static ClauseList Prepend(Query clause, ICollection<Query> clauses)
-    {
-        var list = clauses as ClauseList ?? new ClauseList(clauses);
-        list.Insert(0, clause);
-
-        return list;
-    }
-
-    private sealed class ClauseList(IEnumerable<Query> clauses) : List<Query>(clauses);
-
     private static Query? Combine(Query? left, Query? right, GroupOperator op, bool useScoring = true)
     {
         if (left is null)
@@ -313,6 +281,9 @@ public class CombineQueriesVisitor : ChainableQueryVisitor
         {
             if (!useScoring)
             {
+                if (left.Bool is null && right.IsFilterOnlyBoolQuery())
+                    return new BoolQuery { Filter = ClauseList.Prepend(left, right.Bool!.Filter!) };
+
                 var filters = new List<Query>();
                 AddToFilterList(filters, left);
                 AddToFilterList(filters, right);
@@ -323,7 +294,12 @@ public class CombineQueriesVisitor : ChainableQueryVisitor
         }
 
         if (op is GroupOperator.Or)
+        {
+            if (left.Bool is null && right.Bool is { Should: { Count: > 0 } clauses, Must: null, Filter: null, MustNot: null, MinimumShouldMatch: null, Boost: null, QueryName: null })
+                return new BoolQuery { Should = ClauseList.Prepend(left, clauses) };
+
             return left | right;
+        }
 
         return left;
     }

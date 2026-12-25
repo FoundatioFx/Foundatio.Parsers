@@ -226,7 +226,8 @@ public static class QueryVisitorContextExtensions
     /// <summary>
     /// Gets the fields to search when <paramref name="node"/> has no field: the field of the closest group with parentheses,
     /// or the default fields of the context. In a visitor this is faster than
-    /// <see cref="QueryNodeExtensions.GetDefaultFields"/>, which searches the tree again for every node.
+    /// <see cref="QueryNodeExtensions.GetDefaultFields"/>, which searches the tree again for every node. Don't call it after
+    /// adding or removing the parentheses of a group further up than the parent of <paramref name="node"/> in the same visit.
     /// </summary>
     public static string[]? GetDefaultFields(this IQueryVisitorContext context, IQueryNode node)
     {

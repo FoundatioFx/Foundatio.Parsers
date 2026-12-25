@@ -34,6 +34,9 @@ public class QueryVisitorContext : IQueryVisitorContext, IQueryVisitorContextWit
         if (node is GroupNode { HasParens: true } || node.Parent is null)
             return node as GroupNode;
 
+        if (node.Parent is GroupNode { HasParens: true } parent)
+            return parent;
+
         bool isKnown = node.Parent == _currentGroup && (_currentScope is { HasParens: true } or { Parent: null });
         return isKnown ? _currentScope : node.GetGroupNode();
     }

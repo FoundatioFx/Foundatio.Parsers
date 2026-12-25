@@ -10,10 +10,12 @@ public abstract class QueryNodeVisitorBase : IQueryNodeVisitor
     {
         var visitorContext = context as QueryVisitorContext;
         var scope = visitorContext?.GetScope(node);
-        visitorContext?.SetCurrentGroup(node, scope);
 
         foreach (var child in node.Children)
+        {
+            visitorContext?.SetCurrentGroup(node, scope);
             await VisitAsync(child, context).AnyContext();
+        }
 
         // Visiting a child group replaced the current group.
         visitorContext?.SetCurrentGroup(node, scope);

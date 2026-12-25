@@ -41,13 +41,13 @@ public class CombineQueriesVisitorTests : TestWithLoggingBase
     {
         // Arrange
         var parser = CreateParser();
-        string fieldOnTerms = CreateQuery(4000, " OR ");
+        string fieldOnTerms = String.Join(" OR ", Enumerable.Range(0, 8000).Select(index => $"f:v{index}"));
         string fieldOnGroup = $"f:({fieldOnTerms.Replace("f:", String.Empty)})";
         var fastestOnTerms = TimeSpan.MaxValue;
         var fastestOnGroup = TimeSpan.MaxValue;
 
         // Act
-        for (int run = 0; run < 8; run++)
+        for (int run = 0; run < 6; run++)
         {
             var onTerms = await MeasureAsync(parser, fieldOnTerms);
             var onGroup = await MeasureAsync(parser, fieldOnGroup);
@@ -55,7 +55,7 @@ public class CombineQueriesVisitorTests : TestWithLoggingBase
             fastestOnGroup = onGroup.Elapsed < fastestOnGroup ? onGroup.Elapsed : fastestOnGroup;
         }
 
-        // Assert: this is about 1, or more than 3 when a visitor searches the whole list for the group again for every term.
+        // Assert: this is about 1, unless a visitor searches the whole list for the group again for every term.
         Assert.InRange(fastestOnGroup / fastestOnTerms, 0, 2);
     }
 
@@ -105,21 +105,80 @@ public class CombineQueriesVisitorTests : TestWithLoggingBase
         Assert.Equal(["x", "y", "z"], group.Bool!.Should!.Select(clause => clause.Term!.Value.ToString()));
     }
 
-    [Fact]
-    public async Task BuildQueryAsync_WithQueryFromCustomVisitor_DoesNotModifyIt()
+    [Theory]
+    [InlineData("f:a OR f:c OR >5 OR +(f:x OR f:y OR f:z)")]
+    [InlineData("f:a OR f:c OR removed:1 OR +(f:x OR f:y OR f:z)")]
+    public async Task BuildQueryAsync_WithClauseWithoutQueryBeforeRequiredGroup_KeepsGroupClausesUnchanged(string query)
     {
         // Arrange
-        var shared = new BoolQuery { Should = [new TermQuery("f", "x"), new TermQuery("f", "y")] };
+        var parser = new ElasticQueryParser(configuration => configuration
+            .SetLoggerFactory(Log)
+            .AddQueryVisitor(new RemoveFieldsQueryVisitor(["removed"]), 100));
+
+        // Act
+        var result = await parser.BuildQueryAsync(query, new ElasticQueryVisitorContext { UseScoring = true });
+
+        // Assert
+        var group = Assert.Single(result.Bool!.Must!, clause => clause.Bool is not null);
+        Assert.Equal(["f:x", "f:y", "f:z"], GetTerms(group));
+    }
+
+    [Theory]
+    [InlineData("f:a OR f:b OR f:c OR f:d", true)]
+    [InlineData("f:a AND f:b AND f:c AND f:d", false)]
+    public async Task ParseAsync_WithClauseList_KeepsQueryOfEveryGroup(string query, bool useScoring)
+    {
+        // Arrange
+        var parser = CreateParser();
+
+        // Act
+        var root = (GroupNode)(await parser.ParseAsync(query, new ElasticQueryVisitorContext { UseScoring = useScoring }))!;
+
+        // Assert
+        var rest = (GroupNode)root.Right!;
+        Assert.Equal(["f:c", "f:d"], GetTerms((await rest.Right!.GetQueryAsync())!));
+        Assert.Equal(["f:b", "f:c", "f:d"], GetTerms((await rest.GetQueryAsync())!));
+        Assert.Equal(["f:a", "f:b", "f:c", "f:d"], GetTerms((await root.GetQueryAsync())!));
+    }
+
+    [Theory]
+    [InlineData("f:a OR f:b OR f:shared")]
+    [InlineData("f:a OR f:b OR f:c OR f:shared")]
+    [InlineData("f:a OR f:b OR f:shared OR >5")]
+    public async Task BuildQueryAsync_WithQueryFromCustomVisitor_DoesNotModifyIt(string query)
+    {
+        // Arrange
+        var context = new ElasticQueryVisitorContext { UseScoring = true };
+        var shared = await CreateParser().BuildQueryAsync("f:x OR f:y OR f:z", context);
         var parser = new ElasticQueryParser(configuration => configuration
             .SetLoggerFactory(Log)
             .AddQueryVisitor(new SharedQueryVisitor(shared), 100));
 
         // Act
-        await parser.BuildQueryAsync("f:a OR f:b OR f:shared");
-        await parser.BuildQueryAsync("f:a OR f:b OR f:c OR f:shared");
+        await parser.BuildQueryAsync(query, new ElasticQueryVisitorContext { UseScoring = true });
+        await parser.BuildQueryAsync(query);
 
         // Assert
-        Assert.Equal(2, shared.Should.Count);
+        Assert.Equal(["f:x", "f:y", "f:z"], GetTerms(shared));
+    }
+
+    [Fact]
+    public async Task BuildQueryAsync_WhenClausesAreChangedAfterwards_KeepsOtherGroupsUnchanged()
+    {
+        // Arrange
+        var parser = CreateParser();
+        var root = (GroupNode)(await parser.ParseAsync("f:a OR f:b OR f:c OR f:d", new ElasticQueryVisitorContext { UseScoring = true }))!;
+        var query = (await root.GetQueryAsync())!;
+        var rest = (await root.Right!.GetQueryAsync())!;
+
+        // Act
+        rest.Bool!.Should!.Add(new TermQuery("f", "e"));
+        query.Bool!.Should!.Remove(query.Bool.Should.First());
+
+        // Assert
+        Assert.Equal(["f:b", "f:c", "f:d", "f:e"], GetTerms(rest));
+        Assert.Equal(["f:b", "f:c", "f:d"], GetTerms(query));
+        Assert.Equal(3, query.Bool.Should.Count);
     }
 
     private ElasticQueryParser CreateParser() => new(configuration => configuration.SetLoggerFactory(Log));
@@ -131,7 +190,9 @@ public class CombineQueriesVisitorTests : TestWithLoggingBase
 
     private static IEnumerable<string> GetTerms(Query query)
     {
-        return query.Term is { } term ? [$"{term.Field}:{term.Value}"] : query.Bool!.Should!.SelectMany(GetTerms);
+        return query.Term is { } term
+            ? [$"{term.Field}:{term.Value}"]
+            : (query.Bool!.Should ?? query.Bool.Filter)!.SelectMany(GetTerms);
     }
 
     private static Task<(long Allocated, TimeSpan Elapsed)> MeasureAsync(ElasticQueryParser parser, string query)

@@ -157,17 +157,11 @@ internal static class RequiredQueryBuilder
         }
     }
 
-    /// <summary>Identifies a group without parentheses or anything else that gives it a meaning of its own.</summary>
-    public static bool HasNoModifiers(GroupNode node)
-    {
-        return !node.HasParens && String.IsNullOrEmpty(node.Field) && node.Prefix is null
-            && node.IsNegated is not true && node.Boost is null && node.Proximity is null;
-    }
-
     /// <summary>Identifies parser-created grouping that adds no user-defined scope or custom query.</summary>
     private static async Task<bool> IsImplicitGroupAsync(GroupNode node)
     {
-        if (!HasNoModifiers(node))
+        if (node.HasParens || !String.IsNullOrEmpty(node.Field) || node.Prefix is not null
+            || node.IsNegated is true || node.Boost is not null || node.Proximity is not null)
             return false;
 
         var query = await node.GetQueryAsync().AnyContext();

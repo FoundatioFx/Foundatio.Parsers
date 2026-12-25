@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Foundatio.Parsers.LuceneQueries.Extensions;
@@ -269,13 +270,37 @@ public class QueryNodeExtensionsTests
         Assert.Equal(["f"], context.GetDefaultFields(root.Left!)!);
     }
 
-    private sealed class DefaultFieldsVisitor : ChainableQueryVisitor
+    [Fact]
+    public async Task GetDefaultFields_WhenGroupIsChangedAfterItsChildren_UsesNewScope()
+    {
+        // Arrange
+        var root = await new LuceneQueryParser().ParseAsync("f:(a OR b OR c)");
+        var context = new QueryVisitorContext { DefaultFields = ["d"] };
+        var visitor = new DefaultFieldsVisitor(group =>
+        {
+            if (group.HasParens || group.Parent is null)
+                return;
+
+            group.HasParens = true;
+            group.Field = "x";
+        });
+
+        // Act
+        await visitor.AcceptAsync(root!, context);
+
+        // Assert
+        Assert.Contains(visitor.Results, item => item.FromNode is ["x"]);
+        Assert.All(visitor.Results, item => Assert.Equal(item.FromNode, item.FromContext));
+    }
+
+    private sealed class DefaultFieldsVisitor(Action<GroupNode>? changeGroup = null) : ChainableQueryVisitor
     {
         public List<(string[]? FromNode, string[]? FromContext)> Results { get; } = [];
 
         public override async Task VisitAsync(GroupNode node, IQueryVisitorContext context)
         {
             await base.VisitAsync(node, context);
+            changeGroup?.Invoke(node);
             foreach (var child in node.Children)
                 Compare(child, context);
         }
