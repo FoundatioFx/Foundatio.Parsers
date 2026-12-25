@@ -12,8 +12,16 @@ public partial class LuceneQueryParser : IQueryParser
 {
     public virtual Task<IQueryNode?> ParseAsync(string query, IQueryVisitorContext? context = null)
     {
-        var result = Parse(query);
-        return Task.FromResult<IQueryNode?>(result);
+        try
+        {
+            var result = Parse(query);
+            return Task.FromResult<IQueryNode?>(result);
+        }
+        catch (FormatException ex) when (ex.InnerException is InsufficientExecutionStackException)
+        {
+            // Visiting a long query can leave less stack than the parser needs for a single group.
+            return StackGuard.RunOnNewStack(() => Task.FromResult<IQueryNode?>(Parse(query)));
+        }
     }
 
     public IQueryNode? Parse(string query, IQueryVisitorContext? context)
@@ -26,7 +34,7 @@ public partial class LuceneQueryParser : IQueryParser
         if (RuntimeHelpers.TryEnsureSufficientExecutionStack())
             return true;
 
-        // The inner exception tells callers that the same query can still parse on a larger stack.
+        // The inner exception tells ParseAsync that the same query can still parse on a larger stack.
         var exception = new FormatException("Group expressions are nested too deeply", new InsufficientExecutionStackException());
         exception.Data["cursor"] = cursor;
         throw exception;

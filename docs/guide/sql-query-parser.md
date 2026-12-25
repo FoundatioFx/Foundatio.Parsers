@@ -492,7 +492,7 @@ Dynamic LINQ and EF Core recurse over the generated predicate, and a stack overf
 
 SQL Server has limits of its own and rejects very large queries with a `SqlException`.
 
-Limit untrusted queries before running them, for example by setting `AllowedMaxNodeDepth` in the context's `ValidationOptions`.
+Limit untrusted queries before running them. `AllowedMaxNodeDepth` in the context's `ValidationOptions` only counts parentheses, so also limit the length of the query.
 
 ### Field Not Found
 

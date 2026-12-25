@@ -142,6 +142,24 @@ public class DeepQueryTests : TestWithLoggingBase
     }
 
     [Fact]
+    public Task ParseAsync_InsideVisitorOfLongClauseList_ParsesEveryGroup()
+    {
+        return SmallStack.RunAsync(async () =>
+        {
+            // Arrange
+            var node = new LuceneQueryParser().Parse(CreateClauseList(" OR ", " OR "));
+            var visitor = new ParsingVisitor();
+
+            // Act
+            await visitor.AcceptAsync(node, new QueryVisitorContext());
+
+            // Assert
+            Assert.Equal(ClauseCount, visitor.Results.Count);
+            Assert.All(visitor.Results, result => Assert.True(result.IsValid, result.Message));
+        });
+    }
+
+    [Fact]
     public Task RunAsync_WithParenthesesInEveryInclude_ParsesEveryInclude()
     {
         return SmallStack.RunAsync(async () =>
@@ -252,6 +270,16 @@ public class DeepQueryTests : TestWithLoggingBase
                 await child.AcceptAsync(this, context);
 
             return node;
+        }
+    }
+
+    private sealed class ParsingVisitor : ChainableQueryVisitor
+    {
+        public List<QueryValidationResult> Results { get; } = [];
+
+        public override async Task VisitAsync(TermNode node, IQueryVisitorContext context)
+        {
+            Results.Add(await QueryValidator.ValidateQueryAsync("(a:1 OR b:2)"));
         }
     }
 
