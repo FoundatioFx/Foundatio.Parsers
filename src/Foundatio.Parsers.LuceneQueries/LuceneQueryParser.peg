@@ -2,7 +2,6 @@
 @classname LuceneQueryParser
 @trace true
 @using System.Linq;
-@using System.Runtime.CompilerServices;
 @using Foundatio.Parsers.LuceneQueries.Nodes;
 @using Foundatio.Parsers.LuceneQueries.Extensions;
 
@@ -57,7 +56,7 @@ group_exp<IQueryNode>
   / paren_exp
 
 paren_exp<GroupNode>
-  = not:not_exp? op:prefix_operator_exp? "(" (&{ RuntimeHelpers.TryEnsureSufficientExecutionStack() } / #error{ "Group expressions are nested too deeply" }) _* node:node _* (")" / #error{ "Missing closing paren ')' for group expression" }) boost:boost_modifier? _*
+  = not:not_exp? op:prefix_operator_exp? "(" &{ EnsureSufficientStack(state) } _* node:node _* (")" / #error{ "Missing closing paren ')' for group expression" }) boost:boost_modifier? _*
     {{
         node.HasParens = true;
         node.Prefix = op.SingleOrDefault();

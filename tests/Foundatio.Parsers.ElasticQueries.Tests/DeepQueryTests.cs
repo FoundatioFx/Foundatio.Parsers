@@ -74,7 +74,8 @@ public class DeepQueryTests : TestWithLoggingBase
         return SmallStack.RunAsync(async () =>
         {
             // Arrange
-            string aggregations = String.Join(" ", Enumerable.Range(0, ClauseCount).Select(i => $"min:f{i}"));
+            const int aggregationCount = 5000;
+            string aggregations = String.Join(" ", Enumerable.Range(0, aggregationCount).Select(i => $"min:f{i}"));
 
             // Act
             var result = await CreateParser().BuildAggregationsAsync(aggregations);
@@ -82,8 +83,8 @@ public class DeepQueryTests : TestWithLoggingBase
             // Assert
             Assert.NotNull(result);
             var names = result.Aggregations.Select(a => a.Name).ToArray();
-            Assert.Equal(ClauseCount, names.Length);
-            Assert.Equal([$"min_f{ClauseCount - 2}", $"min_f{ClauseCount - 1}", $"min_f{ClauseCount - 3}"], names.Take(3));
+            Assert.Equal(aggregationCount, names.Length);
+            Assert.Equal([$"min_f{aggregationCount - 2}", $"min_f{aggregationCount - 1}", $"min_f{aggregationCount - 3}"], names.Take(3));
             Assert.Equal("min_f0", names[^1]);
         });
     }

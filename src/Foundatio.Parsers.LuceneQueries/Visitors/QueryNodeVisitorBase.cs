@@ -56,7 +56,9 @@ public abstract class QueryNodeVisitorBase : IQueryNodeVisitor
     {
         if (node is GroupNode groupNode)
         {
-            await VisitAsync(groupNode, context).AnyContext();
+            await (RuntimeHelpers.TryEnsureSufficientExecutionStack()
+                ? VisitAsync(groupNode, context)
+                : StackGuard.VisitOnNewStack(VisitAsync, groupNode, context)).AnyContext();
             return node;
         }
 
@@ -136,7 +138,11 @@ public abstract class MutatingQueryNodeVisitorBase : IQueryNodeVisitor
     public virtual Task<IQueryNode?> VisitAsync(IQueryNode node, IQueryVisitorContext context)
     {
         if (node is GroupNode groupNode)
-            return VisitAsync(groupNode, context);
+        {
+            return RuntimeHelpers.TryEnsureSufficientExecutionStack()
+                ? VisitAsync(groupNode, context)
+                : StackGuard.VisitOnNewStack(VisitAsync, groupNode, context);
+        }
 
         if (node is TermNode termNode)
             return VisitAsync(termNode, context);

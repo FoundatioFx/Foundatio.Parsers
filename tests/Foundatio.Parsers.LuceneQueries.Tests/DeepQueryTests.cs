@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -84,6 +85,26 @@ public class DeepQueryTests : TestWithLoggingBase
     }
 
     [Fact]
+    public Task AcceptAsync_WithVisitorThatLoopsOverVisitAsync_VisitsEveryTerm()
+    {
+        return SmallStack.RunAsync(async () =>
+        {
+            // Arrange
+            var node = new LuceneQueryParser().Parse(CreateClauseList(" OR ", " OR "));
+            var visitor = new LoopingVisitor();
+            var mutatingVisitor = new LoopingMutatingVisitor();
+
+            // Act
+            await visitor.AcceptAsync(node, new QueryVisitorContext());
+            await mutatingVisitor.AcceptAsync(node, new QueryVisitorContext());
+
+            // Assert
+            Assert.Equal(ClauseCount, visitor.Count);
+            Assert.Equal(ClauseCount, mutatingVisitor.Count);
+        });
+    }
+
+    [Fact]
     public Task AcceptAsync_WithLongClauseList_FlowsAsyncLocalsAndExceptions()
     {
         return SmallStack.RunAsync(async () =>
@@ -121,6 +142,48 @@ public class DeepQueryTests : TestWithLoggingBase
     }
 
     [Fact]
+    public Task RunAsync_WithParenthesesInEveryInclude_ParsesEveryInclude()
+    {
+        return SmallStack.RunAsync(async () =>
+        {
+            // Arrange
+            const int includeCount = 1500;
+            var includes = Enumerable.Range(1, includeCount).ToDictionary(i => $"i{i}", i => i < includeCount ? $"(a:{i} OR @include:i{i + 1})" : "(a:end)");
+            includes["x"] = "(p:1 OR q:2)";
+            var listContext = new QueryVisitorContext();
+            var chainContext = new QueryVisitorContext();
+
+            // Act
+            var list = await IncludeVisitor.RunAsync(new LuceneQueryParser().Parse(String.Join(" OR ", Enumerable.Repeat("@include:x", includeCount))), includes, listContext);
+            var chain = await IncludeVisitor.RunAsync(new LuceneQueryParser().Parse("@include:i1"), includes, chainContext);
+
+            // Assert
+            Assert.True(listContext.IsValid(), listContext.GetValidationMessage());
+            Assert.True(chainContext.IsValid(), chainContext.GetValidationMessage());
+            Assert.DoesNotContain("@include", list?.ToString());
+            Assert.DoesNotContain("@include", chain?.ToString());
+        });
+    }
+
+    [Fact]
+    public Task RunAsync_WithTooManyParenthesesInInclude_ReturnsValidationError()
+    {
+        return SmallStack.RunAsync(async () =>
+        {
+            // Arrange
+            var includes = new Dictionary<string, string> { ["x"] = new string('(', 100_000) + "a" + new string(')', 100_000) };
+            var context = new QueryVisitorContext();
+
+            // Act
+            await IncludeVisitor.RunAsync(new LuceneQueryParser().Parse("@include:x"), includes, context);
+
+            // Assert
+            Assert.False(context.IsValid());
+            Assert.Contains("nested too deeply", context.GetValidationMessage());
+        });
+    }
+
+    [Fact]
     public Task ParseAsync_WithNestedParentheses_ParsesOrThrowsFormatException()
     {
         return SmallStack.RunAsync(async () =>
@@ -139,6 +202,7 @@ public class DeepQueryTests : TestWithLoggingBase
             Assert.False(invalid.IsValid);
             Assert.Contains("nested too deeply", invalid.Message);
             Assert.Contains("nested too deeply", exception.Message);
+            Assert.NotNull(exception.Data["cursor"]);
         });
     }
 
@@ -187,6 +251,38 @@ public class DeepQueryTests : TestWithLoggingBase
             foreach (var child in node.Children)
                 await child.AcceptAsync(this, context);
 
+            return node;
+        }
+    }
+
+    private sealed class LoopingVisitor : ChainableQueryVisitor
+    {
+        public int Count { get; private set; }
+
+        public override async Task VisitAsync(GroupNode node, IQueryVisitorContext context)
+        {
+            foreach (var child in node.Children)
+                await VisitAsync(child, context);
+        }
+
+        public override void Visit(TermNode node, IQueryVisitorContext context) => Count++;
+    }
+
+    private sealed class LoopingMutatingVisitor : ChainableMutatingQueryVisitor
+    {
+        public int Count { get; private set; }
+
+        public override async Task<IQueryNode?> VisitAsync(GroupNode node, IQueryVisitorContext context)
+        {
+            foreach (var child in node.Children)
+                await VisitAsync(child, context);
+
+            return node;
+        }
+
+        public override IQueryNode Visit(TermNode node, IQueryVisitorContext context)
+        {
+            Count++;
             return node;
         }
     }

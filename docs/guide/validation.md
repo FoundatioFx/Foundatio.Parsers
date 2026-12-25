@@ -181,7 +181,7 @@ result = await QueryValidator.ValidateQueryAsync(
 // result.IsValid == false
 ```
 
-Without this option, parentheses are limited only by the stack of the calling thread, at roughly 500 levels on a 1 MB stack. Beyond that, `LuceneQueryParser` throws a `FormatException` and validation reports `Group expressions are nested too deeply`. Set `AllowedMaxNodeDepth` for a limit that doesn't depend on the thread.
+Without this option, parentheses are limited only by the stack of the calling thread, at roughly 500 levels on a 1 MB stack, or 280 when every group has a field, as in `field:(...)`. Beyond that, `LuceneQueryParser` throws a `FormatException` and validation reports `Group expressions are nested too deeply`. Set `AllowedMaxNodeDepth` for a limit that doesn't depend on the thread.
 
 ## Unresolved Field Handling
 
