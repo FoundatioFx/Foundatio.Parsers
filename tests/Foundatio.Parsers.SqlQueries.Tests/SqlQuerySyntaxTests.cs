@@ -5,6 +5,9 @@ using System.Linq;
 using System.Linq.Dynamic.Core;
 using System.Threading.Tasks;
 using Foundatio.Parsers.LuceneQueries;
+using Foundatio.Parsers.LuceneQueries.Nodes;
+using Foundatio.Parsers.LuceneQueries.Visitors;
+using Foundatio.Parsers.SqlQueries.Extensions;
 using Foundatio.Parsers.SqlQueries.Visitors;
 using Foundatio.Parsers.Tests;
 using Foundatio.Xunit;
@@ -377,6 +380,51 @@ public class SqlQuerySyntaxTests : TestWithLoggingBase
     }
 
     [Fact]
+    public Task ToDynamicLinqAsync_WithNestedGroupsInListsOfFive_CountsOnlyRealLevels()
+    {
+        return SmallStack.RunAsync(async () =>
+        {
+            // Arrange: twelve groups of four levels, then 26 groups of two because their lists are split in half
+            const int maxGroups = 12 + 26;
+            using var db = CreateContext();
+            var parser = new SqlQueryParser(c => c.SetLoggerFactory(Log));
+
+            // Act
+            string predicate = await parser.ToDynamicLinqAsync(Nest(maxGroups), parser.GetContext(db.Employees.EntityType));
+            string sql = db.Employees.Where(parser.ParsingConfig, predicate).ToQueryString();
+            var error = await Assert.ThrowsAsync<ValidationException>(() => parser.ToDynamicLinqAsync(Nest(maxGroups + 1), parser.GetContext(db.Employees.EntityType)));
+
+            // Assert
+            Assert.Equal(maxGroups * 4, sql.Split(" LIKE ").Length - 1);
+            Assert.Contains("nested too deeply", error.Message, StringComparison.Ordinal);
+
+            static string Nest(int count) => Enumerable.Range(0, count).Aggregate("Salary:1", (query, i) =>
+                String.Join(i % 2 == 0 ? " AND " : " OR ", Enumerable.Range(0, 4).Select(clause => $"FullName:v{i}_{clause}*").Prepend($"({query})")));
+        });
+    }
+
+    [Theory]
+    [InlineData(" AND ")]
+    [InlineData(" OR ")]
+    public async Task ToDynamicLinqAsync_WithCustomQueryInLongList_KeepsItTogether(string separator)
+    {
+        // Arrange
+        using var db = CreateContext();
+        var parser = new SqlQueryParser(c => c.SetLoggerFactory(Log).AddVisitor(new CustomSalaryVisitor()));
+        string clauses = String.Join(separator, Enumerable.Range(0, 30).Select(i => $"FullName:v{i}*"));
+        string expectedClauses = String.Join(separator, Enumerable.Range(0, 30).Select(i => $"FullName.StartsWith(\"v{i}\")"));
+        string expectedPredicate = $"{expectedClauses}{separator}(Salary = 1 OR Salary = 2){separator}{expectedClauses}";
+
+        // Act
+        string predicate = await parser.ToDynamicLinqAsync($"{clauses}{separator}Salary:1{separator}{clauses}", parser.GetContext(db.Employees.EntityType));
+
+        // Assert
+        Assert.Equal(
+            db.Employees.Where(parser.ParsingConfig, expectedPredicate).ToQueryString(),
+            db.Employees.Where(parser.ParsingConfig, predicate).ToQueryString());
+    }
+
+    [Fact]
     public Task GenerateSqlVisitor_WithTooManyNestedGroups_ThrowsInsteadOfOverflowing()
     {
         return SmallStack.RunAsync(async () =>
@@ -399,4 +447,13 @@ public class SqlQuerySyntaxTests : TestWithLoggingBase
     private static SampleContext CreateContext() => new(new DbContextOptionsBuilder<SampleContext>()
         .UseSqlServer()
         .Options);
+
+    private sealed class CustomSalaryVisitor : ChainableQueryVisitor
+    {
+        public override void Visit(TermNode node, IQueryVisitorContext context)
+        {
+            if (node.Field is "Salary")
+                node.SetQuery("Salary = 1 OR Salary = 2");
+        }
+    }
 }
