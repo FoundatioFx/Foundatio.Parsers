@@ -337,6 +337,7 @@ public class DateRangeExpansionVisitor : ChainableMutatingQueryVisitor
 Log query structure without recording raw terms:
 
 ```csharp
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Foundatio.Parsers.LuceneQueries.Nodes;
 using Foundatio.Parsers.LuceneQueries.Visitors;
@@ -360,9 +361,17 @@ public class QueryLoggingVisitor : ChainableQueryVisitor
 
     private static int CountTerms(IQueryNode node)
     {
-        int count = node is TermNode ? 1 : 0;
-        foreach (var child in node.Children)
-            count += CountTerms(child);
+        int count = 0;
+        var remaining = new Stack<IQueryNode>([node]);
+        while (remaining.TryPop(out var current))
+        {
+            if (current is TermNode)
+                count++;
+
+            foreach (var child in current.Children)
+                remaining.Push(child);
+        }
+
         return count;
     }
 }
@@ -401,6 +410,10 @@ public override async Task VisitAsync(GroupNode node, IQueryVisitorContext conte
     await base.VisitAsync(node, context);
 }
 ```
+
+The base implementation also keeps long or deeply nested queries from overflowing the stack. A visitor that walks the children itself gets the same protection by calling `child.AcceptAsync(this, context)`. A visitor that calls its own `VisitAsync` override directly is not protected, and neither is code that recurses over nodes without a visitor.
+
+Very long queries continue on a second thread while the calling thread waits, so visitors shouldn't rely on thread-local state or on locks held by the caller. Async-local values are available there unless the caller suppressed `ExecutionContext` flow. Blocking on a visit, for example with `Run`, is safe unless a visitor or resolver waits for real asynchronous work such as a network call. As in any .NET code, that work needs a free thread pool thread to finish.
 
 ### 2. Handle Null Fields
 

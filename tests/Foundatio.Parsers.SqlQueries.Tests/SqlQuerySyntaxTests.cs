@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.Linq;
 using System.Linq.Dynamic.Core;
 using System.Threading.Tasks;
+using Foundatio.Parsers.LuceneQueries;
 using Foundatio.Parsers.SqlQueries.Visitors;
+using Foundatio.Parsers.Tests;
 using Foundatio.Xunit;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -228,6 +231,46 @@ public class SqlQuerySyntaxTests : TestWithLoggingBase
         Assert.Contains(kind, result.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Contains(kind, error.Message, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public Task ToDynamicLinqAsync_WithLongClauseList_ReturnsEveryClause()
+    {
+        return SmallStack.RunAsync(async () =>
+        {
+            // Arrange
+            const int clauseCount = 5000;
+            var parser = new SqlQueryParser(c => c.SetLoggerFactory(Log));
+            string query = String.Join(" OR ", Enumerable.Range(0, clauseCount).Select(i => $"Salary:{i}"));
+
+            // Act
+            string predicate = await parser.ToDynamicLinqAsync(query, CreateSalaryContext());
+            string requiredPredicate = await parser.ToDynamicLinqAsync($"{query} OR +Salary:1", CreateSalaryContext());
+
+            // Assert
+            Assert.Equal(String.Join(" OR ", Enumerable.Range(0, clauseCount).Select(i => $"Salary = {i}")), predicate);
+            Assert.Equal("Salary = 1", requiredPredicate);
+        });
+    }
+
+    [Fact]
+    public Task GenerateSqlVisitor_WithTooManyNestedGroups_ThrowsInsteadOfOverflowing()
+    {
+        return SmallStack.RunAsync(async () =>
+        {
+            // Arrange
+            string query = String.Concat(Enumerable.Range(0, 10_000).Select(i => $"Salary:{i}" + (i % 2 == 0 ? " AND " : " OR "))) + "Salary:1";
+            var node = await new LuceneQueryParser().ParseAsync(query);
+
+            // Act & Assert
+            Assert.NotNull(node);
+            await Assert.ThrowsAsync<InsufficientExecutionStackException>(() => GenerateSqlVisitor.RunAsync(node, CreateSalaryContext()));
+        });
+    }
+
+    private static SqlQueryVisitorContext CreateSalaryContext() => new()
+    {
+        Fields = [new EntityFieldInfo { Name = "Salary", FullName = "Salary", IsNumber = true }]
+    };
 
     private static SampleContext CreateContext() => new(new DbContextOptionsBuilder<SampleContext>()
         .UseSqlServer()

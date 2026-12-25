@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Foundatio.Parsers.LuceneQueries.Extensions;
 using Foundatio.Parsers.LuceneQueries.Nodes;
@@ -20,6 +21,9 @@ public static class SqlNodeExtensions
 
         if (node.Left == null && node.Right == null)
             return String.Empty;
+
+        // Nested groups recurse. Too many of them throw here instead of overflowing the stack, which can't be caught.
+        RuntimeHelpers.EnsureSufficientExecutionStack();
 
         var defaultOperator = context.DefaultOperator;
 
@@ -504,36 +508,43 @@ public static class SqlNodeExtensions
 
     private static bool HasRequiredClause(IQueryNode node)
     {
-        if (node is IFieldQueryNode fieldNode && fieldNode.IsRequired())
-            return true;
-
-        return node is GroupNode { HasParens: false } groupNode
-            && ((groupNode.Left is not null && HasRequiredClause(groupNode.Left))
-                || (groupNode.Right is not null && HasRequiredClause(groupNode.Right)));
+        return HasClause(node, static clause => clause is IFieldQueryNode fieldNode && fieldNode.IsRequired());
     }
 
     private static bool HasProhibitedClause(IQueryNode node)
     {
-        if (node.IsExcluded())
-            return true;
+        return HasClause(node, static clause => clause.IsExcluded());
+    }
 
-        return node is GroupNode { HasParens: false } groupNode
-            && ((groupNode.Left is not null && HasProhibitedClause(groupNode.Left))
-                || (groupNode.Right is not null && HasProhibitedClause(groupNode.Right)));
+    /// <summary>Checks a node and, when it is a group without parentheses, the clauses inside it.</summary>
+    private static bool HasClause(IQueryNode root, Func<IQueryNode, bool> predicate)
+    {
+        var pending = new Stack<IQueryNode>();
+        pending.Push(root);
+        while (pending.TryPop(out var node))
+        {
+            if (predicate(node))
+                return true;
+
+            if (node is not GroupNode { HasParens: false } groupNode)
+                continue;
+
+            if (groupNode.Right is not null)
+                pending.Push(groupNode.Right);
+            if (groupNode.Left is not null)
+                pending.Push(groupNode.Left);
+        }
+
+        return false;
     }
 
     private static List<IQueryNode> GetOperands(GroupNode node, GroupOperator op, ISqlQueryVisitorContext context)
     {
         var operands = new List<IQueryNode>();
-        AddOperand(node.Left);
-        AddOperand(node.Right);
-        return operands;
-
-        void AddOperand(IQueryNode? operand)
+        var pending = new Stack<IQueryNode>();
+        PushChildren(node);
+        while (pending.TryPop(out var operand))
         {
-            if (operand is null)
-                return;
-
             if (operand is GroupNode groupNode
                 && !groupNode.HasParens
                 && String.IsNullOrEmpty(groupNode.Field)
@@ -544,12 +555,22 @@ public static class SqlNodeExtensions
                 && groupNode.GetQuery() is null
                 && groupNode.GetOperator(context) == op)
             {
-                AddOperand(groupNode.Left);
-                AddOperand(groupNode.Right);
-                return;
+                PushChildren(groupNode);
+                continue;
             }
 
             operands.Add(operand);
+        }
+
+        return operands;
+
+        void PushChildren(GroupNode group)
+        {
+            // Push right first so operands keep their source order.
+            if (group.Right is not null)
+                pending.Push(group.Right);
+            if (group.Left is not null)
+                pending.Push(group.Left);
         }
     }
 

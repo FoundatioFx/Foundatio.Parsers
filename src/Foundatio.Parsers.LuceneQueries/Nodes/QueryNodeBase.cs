@@ -1,4 +1,5 @@
 ﻿using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Foundatio.Parsers.LuceneQueries.Visitors;
 
@@ -9,7 +10,11 @@ public abstract class QueryNodeBase : IQueryNode
     public virtual Task<IQueryNode?> AcceptAsync(IQueryNodeVisitor visitor, IQueryVisitorContext context)
     {
         if (this is GroupNode groupNode)
-            return visitor.VisitAsync(groupNode, context);
+        {
+            return RuntimeHelpers.TryEnsureSufficientExecutionStack()
+                ? visitor.VisitAsync(groupNode, context)
+                : StackGuard.VisitOnNewStack(visitor.VisitAsync, groupNode, context);
+        }
 
         if (this is TermNode termNode)
             return visitor.VisitAsync(termNode, context);
