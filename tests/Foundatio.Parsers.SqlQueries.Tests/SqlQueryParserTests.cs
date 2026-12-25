@@ -455,6 +455,51 @@ public class SqlQueryParserTests : TestWithLoggingBase
     }
 
     [Fact]
+    public async Task GetContext_WithDifferentlyFilteredParsers_AppliesEachParsersOwnFilter()
+    {
+        // Arrange
+        await using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>().UseSqlServer().Options);
+        var unrestrictedParser = new SqlQueryParser(c => c.SetLoggerFactory(Log));
+        var restrictedParser = new SqlQueryParser(c => c
+            .SetLoggerFactory(Log)
+            .UseEntityTypePropertyFilter(p => p.Name != nameof(Employee.Salary)));
+
+        // Act
+        var unrestrictedContext = unrestrictedParser.GetContext(db.Employees.EntityType);
+        var restrictedContext = restrictedParser.GetContext(db.Employees.EntityType);
+
+        // Assert
+        Assert.Equal("Salary = 1", await unrestrictedParser.ToDynamicLinqAsync("Salary:1", unrestrictedContext));
+        await Assert.ThrowsAsync<ValidationException>(() => restrictedParser.ToDynamicLinqAsync("Salary:1", restrictedContext));
+    }
+
+    [Fact]
+    public async Task GetContext_AfterConfigurationChange_UsesCurrentConfiguration()
+    {
+        // Arrange
+        await using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>().UseSqlServer().Options);
+        var parser = new SqlQueryParser(c => c.SetLoggerFactory(Log));
+        ICollection<string> GetAllowedFields() => parser.GetContext(db.Employees.EntityType).ValidationOptions!.AllowedFields;
+
+        // Act & Assert
+        Assert.Contains("Salary", GetAllowedFields());
+        parser.Configuration.UseEntityTypePropertyFilter(p => p.Name != nameof(Employee.Salary));
+        Assert.DoesNotContain("Salary", GetAllowedFields());
+
+        Assert.Contains("CurrentCompany.Name", GetAllowedFields());
+        parser.Configuration.UseEntityTypeNavigationFilter(n => n.Name != nameof(Employee.CurrentCompany));
+        Assert.DoesNotContain("CurrentCompany.Name", GetAllowedFields());
+
+        Assert.Contains("Companies.Name", GetAllowedFields());
+        parser.Configuration.UseEntityTypeSkipNavigationFilter(n => n.Name != nameof(Employee.Companies));
+        Assert.DoesNotContain("Companies.Name", GetAllowedFields());
+
+        Assert.Contains("DataValues.NumberValue", GetAllowedFields());
+        parser.Configuration.SetFieldDepth(0);
+        Assert.DoesNotContain("DataValues.NumberValue", GetAllowedFields());
+    }
+
+    [Fact]
     public async Task CanSearchDefaultFields()
     {
         var sp = GetServiceProvider();

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Foundatio.Parsers.LuceneQueries;
@@ -39,6 +40,11 @@ public class SqlQueryParserConfiguration
     public ChainedQueryVisitor SortVisitor { get; } = new();
     public ChainedQueryVisitor QueryVisitor { get; } = new();
     public ChainedQueryVisitor AggregationVisitor { get; } = new();
+
+    /// <summary>
+    /// Fields discovered using the current entity type filters and depth. Replaced whenever one of those settings changes.
+    /// </summary>
+    internal ConcurrentDictionary<IEntityType, List<EntityFieldInfo>> EntityFieldCache { get; private set; } = new();
 
     public SqlQueryParserConfiguration SetLoggerFactory(ILoggerFactory loggerFactory)
     {
@@ -82,24 +88,28 @@ public class SqlQueryParserConfiguration
     public SqlQueryParserConfiguration SetFieldDepth(int maxFieldDepth)
     {
         MaxFieldDepth = maxFieldDepth;
+        EntityFieldCache = new();
         return this;
     }
 
     public SqlQueryParserConfiguration UseEntityTypePropertyFilter(EntityTypePropertyFilter filter)
     {
         EntityTypePropertyFilter = filter;
+        EntityFieldCache = new();
         return this;
     }
 
     public SqlQueryParserConfiguration UseEntityTypeNavigationFilter(EntityTypeNavigationFilter filter)
     {
         EntityTypeNavigationFilter = filter;
+        EntityFieldCache = new();
         return this;
     }
 
     public SqlQueryParserConfiguration UseEntityTypeSkipNavigationFilter(EntityTypeSkipNavigationFilter filter)
     {
         EntityTypeSkipNavigationFilter = filter;
+        EntityFieldCache = new();
         return this;
     }
 

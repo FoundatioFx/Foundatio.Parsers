@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Linq;
@@ -70,7 +69,6 @@ public class SqlQueryParser : LuceneQueryParser
         }
     }
 
-    private static readonly ConcurrentDictionary<IEntityType, List<EntityFieldInfo>> _entityFieldCache = new();
     public async Task<QueryValidationResult> ValidateAsync(string query, SqlQueryVisitorContext context)
     {
         var node = await ParseAsync(query, context).AnyContext();
@@ -93,11 +91,12 @@ public class SqlQueryParser : LuceneQueryParser
 
     public SqlQueryVisitorContext GetContext(IEntityType entityType)
     {
-        if (!_entityFieldCache.TryGetValue(entityType, out var fields))
+        var entityFieldCache = Configuration.EntityFieldCache;
+        if (!entityFieldCache.TryGetValue(entityType, out var fields))
         {
             fields = new List<EntityFieldInfo>();
             AddEntityFields(fields, null, entityType);
-            _entityFieldCache.TryAdd(entityType, fields);
+            entityFieldCache.TryAdd(entityType, fields);
         }
 
         // make copy of fields list to avoid modifying the cached list

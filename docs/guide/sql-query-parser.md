@@ -359,6 +359,8 @@ var parser = new SqlQueryParser(c => c
     }));
 ```
 
+Each parser applies its own filters and caches the resulting fields per entity type. Changing a filter or the field depth on `parser.Configuration` applies to the next `GetContext` call; contexts that already exist keep their fields.
+
 ## Complete Example
 
 ```csharp
