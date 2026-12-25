@@ -299,8 +299,7 @@ Concurrent reload attempts are coalesced into a single server mapping fetch per 
 local to the resolver instance, so create one long-lived resolver per concrete index and process. Creating a
 resolver per request defeats both caching and request coalescing. With the five-second default, each resolver
 that is continuously receiving misses can make up to about 12 reload attempts per minute, excluding cold
-starts and explicit refreshes. With both a synchronous and an asynchronous loader, one attempt can fetch the
-mapping twice (see [Custom Mapping Resolver](#custom-mapping-resolver)). There is no distributed cache or cross-process coordination, so this ceiling
+starts and explicit refreshes. There is no distributed cache or cross-process coordination, so this ceiling
 applies independently to each resolver in each process.
 
 Before this miss-specific cooldown, successful and null mapping fetches were normally limited by the
@@ -318,9 +317,7 @@ resolver.UnmappedFieldRefreshInterval = TimeSpan.FromSeconds(30);
 ### Waiting For An In-Flight Reload
 
 Only one automatic mapping reload runs at a time. Other resolutions that need a fresh mapping wait for that
-reload rather than issuing their own. The one exception is a resolver with both a synchronous and an
-asynchronous loader: the first synchronous lookup that arrives during an asynchronous reload also runs the
-synchronous loader, and that loader's own timeout bounds it. An explicit `RefreshMapping()` supersedes an obsolete in-flight load,
+reload rather than issuing their own. An explicit `RefreshMapping()` supersedes an obsolete in-flight load,
 so the next resolution can fetch the replacement mapping without waiting for the old callback to drain. That
 hard-invalidation case can temporarily overlap the obsolete physical callback. If the wait exceeds
 `MappingRefreshWaitTimeout`, the resolution gives up and
@@ -412,10 +409,18 @@ They do not merge heterogeneous mappings from rollover aliases or data streams.
 
 ## Custom Mapping Resolver
 
-Use an asynchronous loader when obtaining the mapping requires network I/O. The parser's asynchronous query,
-sort, and aggregation paths await this loader without blocking a request thread. Cancelling one resolver
-lookup cancels only that caller's wait; the shared fetch continues for other callers and is bounded by the
-resolver lifetime and the loader's transport timeout.
+A resolver has one loader, synchronous or asynchronous. The parser's asynchronous query, sort, and aggregation
+paths await either kind without blocking a request thread. Cancelling one resolver lookup cancels only that
+caller's wait; the shared fetch continues for other callers. Give each loader a finite timeout. Disposing the
+resolver releases its callers and cancels an asynchronous loader, but a synchronous loader runs until it returns.
+
+| Loader | Asynchronous lookups | Synchronous lookups |
+| --- | --- | --- |
+| Synchronous (`Create`, `UseMappings`) | Await the load, which runs on its own thread | Load on the calling thread |
+| Asynchronous (`CreateWithAsyncLoader`, `UseMappingsWithAsyncLoader`) | Await the load | Block while the load runs on the thread pool |
+
+Use a synchronous loader if your application also makes synchronous lookups. With an asynchronous loader, many
+synchronous lookups at once can hold every thread pool thread that the load needs, and stall for seconds.
 
 The application owns the resolver, including one created by `UseMappingsWithAsyncLoader`: dispose
 `parser.Configuration.MappingResolver` when the parser is no longer in use. Do not dispose it per request
@@ -433,39 +438,17 @@ var customResolver = ElasticMappingResolver.CreateWithAsyncLoader(
     logger: logger);
 ```
 
-Synchronous loader overloads remain available for compatibility. An asynchronous parser call configured
-with a synchronous loader must invoke that loader synchronously, and an explicit synchronous resolver call
-configured with only an asynchronous loader waits synchronously for it. That compatibility path dispatches
-the single shared load to the thread pool to avoid synchronization-context deadlocks, but the caller still
-blocks. Synchronous `Parse` preserves the caller thread for synchronous visitors; server request paths
-should use the asynchronous resolver and parser APIs.
+The built-in Elasticsearch client factories use a synchronous loader that calls `Indices.GetMapping`, also for
+asynchronous lookups. If you give the client a custom `HttpMessageHandler`, for example to sign requests, override
+`Send` as well as `SendAsync`, or use `CreateWithAsyncLoader`.
 
-With only an asynchronous loader, many synchronous lookups at once can stall: they hold the thread pool
-threads that the load needs to finish. If your application calls the resolver synchronously, supply both
-loaders with `CreateWithLoaders`:
+Lookups of either kind that arrive during a load share it. Synchronous `Parse` blocks its caller while a mapping
+loads, and later visitors can then run on another thread. Server request paths should use the asynchronous resolver
+and parser APIs.
 
-```csharp
-var customResolver = ElasticMappingResolver.CreateWithLoaders(
-    getMapping: () => LoadMapping(),
-    getMappingAsync: cancellationToken => LoadMappingAsync(cancellationToken),
-    inferrer: client.Infer,
-    logger: logger);
-```
-
-Synchronous lookups then load the mapping on their own thread, and asynchronous lookups await the
-asynchronous loader. Lookups that arrive during a load share it, with one exception: the first synchronous
-lookup that arrives during an asynchronous load also runs the synchronous loader. The first loader to succeed
-completes the lookups that are waiting. If one loader fails, they wait for the other. A load can therefore
-fetch the mapping twice, but never more often. To use such a resolver in a parser, pass it to
-`UseMappings(customResolver)`.
-
-This does not make synchronous lookups free of the thread pool: `HttpClient` opens new connections on it, even
-for synchronous requests. A large burst of synchronous lookups can still stall while no idle connection is
-available, for example right after startup. Await the asynchronous APIs where you can, or load the mapping with
-`GetMappingAsync` before taking traffic.
-
-The built-in Elasticsearch client factories supply both forms: asynchronous parser paths call
-`Indices.GetMappingAsync`, while synchronous resolver calls retain `Indices.GetMapping`.
+A burst of synchronous lookups can still stall while the client has no idle connection, for example right after
+startup, because `HttpClient` opens connections on the thread pool even for synchronous requests. Await the
+asynchronous APIs where you can, or load the mapping with `GetMappingAsync` before taking traffic.
 
 On the default task scheduler, the asynchronous loader starts inline and does not use `Task.Run`. When a
 custom synchronization context or task scheduler is active, only the loader boundary is dispatched to the
@@ -476,7 +459,7 @@ The loaded mapping and its successful field memoization belong to an immutable r
 external cache client is neither required nor used. `RefreshMapping()` remains synchronous because it only
 invalidates that local snapshot and performs no I/O.
 
-For an already synchronous or in-memory source, use the compatibility overload:
+For a synchronous loader, or a mapping that is already in memory, use `Create`:
 
 ```csharp
 var customResolver = ElasticMappingResolver.Create(

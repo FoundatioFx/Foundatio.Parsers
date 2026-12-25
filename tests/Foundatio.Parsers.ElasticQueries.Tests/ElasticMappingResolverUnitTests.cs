@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Elastic.Clients.Elasticsearch;
 using Elastic.Clients.Elasticsearch.Mapping;
 using Elastic.Clients.Elasticsearch.QueryDsl;
+using Elastic.Transport;
 using Foundatio.Parsers.ElasticQueries.Extensions;
 using Foundatio.Parsers.ElasticQueries.Visitors;
 using Foundatio.Parsers.LuceneQueries.Extensions;
@@ -1515,296 +1516,165 @@ public class ElasticMappingResolverUnitTests : TestWithLoggingBase, IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task GetMapping_WithBothLoaders_UsesLoaderMatchingCaller(bool typed)
+    public async Task GetMappingAsync_WithSynchronousLoader_LoadsOnDedicatedThreadWithoutBlockingCaller(bool reload)
     {
         // Arrange
-        int syncFetches = 0;
-        int asyncFetches = 0;
-        int? syncFetchThread = null;
-        TypeMapping? Load()
-        {
-            syncFetches++;
-            syncFetchThread = Environment.CurrentManagedThreadId;
-            return CreateTextOnlyMapping("title");
-        }
-        Task<TypeMapping?> LoadAsync(CancellationToken cancellationToken)
-        {
-            asyncFetches++;
-            return Task.FromResult<TypeMapping?>(CreateTextOnlyMapping("title"));
-        }
-        using var resolver = typed
-            ? ElasticMappingResolver.CreateWithLoaders<object>(_ => { }, _inferrer, Load, LoadAsync, logger: _logger)
-            : ElasticMappingResolver.CreateWithLoaders(Load, LoadAsync, _inferrer, logger: _logger);
-
-        // Act
-        int callerThread = Environment.CurrentManagedThreadId;
-        var synchronous = resolver.GetMapping("title");
-        resolver.RefreshMapping();
-        var asynchronous = await resolver.GetMappingAsync("title", cancellationToken: TestCancellationToken);
-
-        // Assert
-        Assert.True(synchronous?.Found);
-        Assert.True(asynchronous?.Found);
-        Assert.Equal(callerThread, syncFetchThread);
-        Assert.Equal(1, syncFetches);
-        Assert.Equal(1, asyncFetches);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task GetMapping_WithBothLoadersDuringAsyncLoad_DoesNotWaitForAsyncLoad(bool reload)
-    {
-        // Arrange
-        var releaseAsyncLoad = new TaskCompletionSource<TypeMapping?>();
+        using var releaseFetch = new ManualResetEventSlim(initialState: reload);
         var serverMapping = CreateTextOnlyMapping("title");
-        int fetches = 0;
-        using var resolver = ElasticMappingResolver.CreateWithLoaders(() =>
+        bool? usedThreadPool = null;
+        int fetchCount = 0;
+        using var resolver = ElasticMappingResolver.Create(() =>
         {
-            fetches++;
+            fetchCount++;
+            usedThreadPool = Thread.CurrentThread.IsThreadPoolThread;
+            releaseFetch.Wait(TimeSpan.FromSeconds(5), TestCancellationToken);
             return serverMapping;
-        }, _ => releaseAsyncLoad.Task, _inferrer, logger: _logger);
-        resolver.MappingRefreshWaitTimeout = TimeSpan.FromSeconds(1);
-        if (reload)
-            Assert.True(resolver.GetMapping("title")?.Found);
-
-        serverMapping = CreateTextOnlyMapping("dynamic");
-        fetches = 0;
-        var asynchronous = resolver.GetMappingAsync("dynamic", cancellationToken: TestCancellationToken).AsTask();
-        Assert.False(asynchronous.IsCompleted);
-
-        // Act
-        var synchronous = resolver.GetMapping("dynamic");
-
-        // Assert
-        Assert.True(synchronous?.Found);
-        Assert.True((await asynchronous.WaitAsync(TimeSpan.FromSeconds(5), TestCancellationToken))?.Found);
-
-        // The late asynchronous result finishes on the releasing thread and must not replace the published mapping.
-        await Task.Run(() => releaseAsyncLoad.SetResult(CreateTextOnlyMapping("other")), TestCancellationToken);
-        Assert.True(resolver.GetMapping("dynamic")?.Found);
-        Assert.Equal(1, fetches);
-    }
-
-    [Fact]
-    public async Task GetMapping_WithBothLoadersAndConcurrentCallersDuringAsyncLoad_LoadsSynchronouslyOnce()
-    {
-        // Arrange
-        var releaseAsyncLoad = new TaskCompletionSource<TypeMapping?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var releaseLoad = new ManualResetEventSlim();
-        int fetches = 0;
-        using var resolver = ElasticMappingResolver.CreateWithLoaders(() =>
-        {
-            Interlocked.Increment(ref fetches);
-            releaseLoad.Wait(TimeSpan.FromSeconds(5), TestCancellationToken);
-            return CreateTextOnlyMapping("title");
-        }, _ => releaseAsyncLoad.Task, _inferrer, logger: _logger);
-        resolver.MappingRefreshWaitTimeout = TimeSpan.FromSeconds(5);
-        var asynchronous = resolver.GetMappingAsync("title", cancellationToken: TestCancellationToken).AsTask();
-        using var callersReady = new CountdownEvent(4);
-
-        // Act
-        var callers = Enumerable.Range(0, 4).Select(_ => Task.Factory.StartNew(() =>
-        {
-            callersReady.Signal();
-            return resolver.GetMapping("title");
-        }, TestCancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToArray();
-        callersReady.Wait(TimeSpan.FromSeconds(5), TestCancellationToken);
-        await Task.Delay(100, TestCancellationToken);
-        releaseLoad.Set();
-        var mappings = await Task.WhenAll(callers).WaitAsync(TimeSpan.FromSeconds(5), TestCancellationToken);
-
-        // Assert
-        Assert.All(mappings, mapping => Assert.True(mapping?.Found));
-        Assert.True((await asynchronous)?.Found);
-        Assert.Equal(1, fetches);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task GetMapping_WithBothLoadersAndFailedSynchronousLoad_UsesAsyncResult(bool throwException)
-    {
-        // Arrange
-        var releaseAsyncLoad = new TaskCompletionSource<TypeMapping?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        int fetches = 0;
-        int asyncFetches = 0;
-        using var resolver = ElasticMappingResolver.CreateWithLoaders(() =>
-        {
-            fetches++;
-            return throwException ? throw new InvalidOperationException("Mapping unavailable") : null;
-        }, _ =>
-        {
-            asyncFetches++;
-            return releaseAsyncLoad.Task;
         }, _inferrer, logger: _logger);
-        resolver.MappingRefreshWaitTimeout = TimeSpan.FromMilliseconds(100);
-        var asynchronous = resolver.GetMappingAsync("title", cancellationToken: TestCancellationToken).AsTask();
+        if (reload)
+        {
+            Assert.True(resolver.GetMapping("title")?.Found);
+            releaseFetch.Reset();
+            serverMapping = CreateTextOnlyMapping("dynamic");
+            fetchCount = 0;
+        }
 
         // Act
-        var timedOut = resolver.GetMapping("title");
-        var timedOutAgain = resolver.GetMapping("title");
-        bool completedByFailure = asynchronous.IsCompleted;
-        releaseAsyncLoad.SetResult(CreateTextOnlyMapping("title"));
+        var lookup = resolver.GetMappingAsync("dynamic", cancellationToken: TestCancellationToken).AsTask();
+        bool blockedCaller = lookup.IsCompleted;
+        if (!reload)
+            serverMapping = CreateTextOnlyMapping("dynamic");
+        releaseFetch.Set();
+        var mapping = await lookup;
 
         // Assert
-        Assert.False(timedOut?.Found);
-        Assert.False(timedOutAgain?.Found);
-        Assert.False(completedByFailure);
-        Assert.True((await asynchronous.WaitAsync(TimeSpan.FromSeconds(5), TestCancellationToken))?.Found);
-        Assert.True(resolver.GetMapping("title")?.Found);
-        Assert.Equal(1, fetches);
-        Assert.Equal(1, asyncFetches);
+        Assert.False(blockedCaller);
+        Assert.True(mapping?.Found);
+        Assert.False(usedThreadPool);
+        Assert.Equal(1, fetchCount);
+    }
+
+    [Fact]
+    public async Task GetMapping_WithSynchronousLoaderDuringAwaitedLoad_SharesOneFetch()
+    {
+        // Arrange
+        using var releaseFetch = new ManualResetEventSlim();
+        int fetchCount = 0;
+        using var resolver = ElasticMappingResolver.Create(() =>
+        {
+            Interlocked.Increment(ref fetchCount);
+            releaseFetch.Wait(TimeSpan.FromSeconds(5), TestCancellationToken);
+            return CreateTextOnlyMapping("title");
+        }, _inferrer, logger: _logger);
+
+        // Act
+        var asyncLookup = resolver.GetMappingAsync("title", cancellationToken: TestCancellationToken).AsTask();
+        var syncLookups = Enumerable.Range(0, 4).Select(_ => Task.Factory.StartNew(() => resolver.GetMapping("title"),
+            TestCancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToArray();
+        await Task.Delay(50, TestCancellationToken);
+        bool completedBeforeFetch = asyncLookup.IsCompleted || syncLookups.Any(l => l.IsCompleted);
+        releaseFetch.Set();
+        var mappings = await Task.WhenAll(syncLookups);
+
+        // Assert
+        Assert.False(completedBeforeFetch);
+        Assert.All(mappings, mapping => Assert.True(mapping?.Found));
+        Assert.True((await asyncLookup)?.Found);
+        Assert.Equal(1, fetchCount);
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task GetMapping_WithBothLoadersAndFailedAsyncLoad_UsesSynchronousResult(bool reload)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task GetMapping_WithClientFactory_SendsRequestOnCallingThreadOrDedicatedThread(bool codeMapping, bool indexName)
     {
         // Arrange
-        var releaseAsyncLoad = new TaskCompletionSource<TypeMapping?>();
-        var serverMapping = CreateTextOnlyMapping("title");
-        bool failAsyncLoad = false;
-        using var resolver = ElasticMappingResolver.CreateWithLoaders(() =>
-        {
-            if (failAsyncLoad)
+        int requestThread = 0;
+        bool usedThreadPool = false;
+        var invoker = new InMemoryRequestInvoker("""{"documents":{"mappings":{"properties":{"title":{"type":"text"}}}}}"""u8.ToArray(),
+            headers: new Dictionary<string, IEnumerable<string>> { ["x-elastic-product"] = ["Elasticsearch"] });
+        using var settings = new ElasticsearchClientSettings(new SingleNodePool(new Uri("http://localhost:9200")), invoker)
+            .DefaultIndex("documents")
+            .OnRequestCompleted(_ =>
             {
-                var failure = new Thread(() => releaseAsyncLoad.SetException(new InvalidOperationException("Mapping unavailable")));
-                failure.Start();
-                failure.Join();
-            }
-
-            return serverMapping;
-        }, _ => releaseAsyncLoad.Task, _inferrer, logger: _logger);
-        if (reload)
-            Assert.True(resolver.GetMapping("title")?.Found);
-
-        serverMapping = CreateTextOnlyMapping("dynamic");
-        failAsyncLoad = true;
-        var asynchronous = resolver.GetMappingAsync("dynamic", cancellationToken: TestCancellationToken).AsTask();
+                requestThread = Environment.CurrentManagedThreadId;
+                usedThreadPool = Thread.CurrentThread.IsThreadPoolThread;
+            });
+        var client = new ElasticsearchClient(settings);
+        using var resolver = (codeMapping, indexName) switch
+        {
+            (false, false) => ElasticMappingResolver.Create<object>(client, _logger),
+            (false, true) => ElasticMappingResolver.Create(client, "documents", _logger),
+            (true, false) => ElasticMappingResolver.Create<object>(_ => { }, client, _logger),
+            (true, true) => ElasticMappingResolver.Create<object>(_ => { }, client, "documents", _logger)
+        };
 
         // Act
-        var synchronous = resolver.GetMapping("dynamic");
+        int callingThread = Environment.CurrentManagedThreadId;
+        var synchronous = resolver.GetMapping("title");
+        int synchronousThread = requestThread;
+        resolver.RefreshMapping();
+        var awaited = await resolver.GetMappingAsync("title", cancellationToken: TestCancellationToken);
 
         // Assert
         Assert.True(synchronous?.Found);
-        Assert.True((await asynchronous.WaitAsync(TimeSpan.FromSeconds(5), TestCancellationToken))?.Found);
-    }
-
-    [Fact]
-    public async Task GetMapping_WithBothLoadersFailing_ThrottlesNextLoad()
-    {
-        // Arrange
-        var timeProvider = new FakeTimeProvider();
-        var releaseAsyncLoad = new TaskCompletionSource<TypeMapping?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        int fetches = 0;
-        using var resolver = ElasticMappingResolver.CreateWithLoaders(() =>
-        {
-            fetches++;
-            releaseAsyncLoad.TrySetResult(null);
-            return null;
-        }, _ => releaseAsyncLoad.Task, _inferrer, timeProvider, _logger);
-        var asynchronous = resolver.GetMappingAsync("title", cancellationToken: TestCancellationToken).AsTask();
-
-        // Act
-        var synchronous = resolver.GetMapping("title");
-        var throttled = resolver.GetMapping("title");
-        int fetchesBeforeInterval = fetches;
-        timeProvider.Advance(resolver.UnmappedFieldRefreshInterval);
-        resolver.GetMapping("title");
-
-        // Assert
-        Assert.False(synchronous?.Found);
-        Assert.False(throttled?.Found);
-        Assert.False((await asynchronous.WaitAsync(TimeSpan.FromSeconds(5), TestCancellationToken))?.Found);
-        Assert.Equal(1, fetchesBeforeInterval);
-        Assert.Equal(2, fetches);
+        Assert.Equal(callingThread, synchronousThread);
+        Assert.True(awaited?.Found);
+        Assert.NotEqual(callingThread, requestThread);
+        Assert.False(usedThreadPool);
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task GetMapping_WithBothLoadersRunning_DiscardsResultsAfterRefreshOrDispose(bool dispose)
+    public async Task GetMappingAsync_WithFailedSynchronousLoader_RetriesOnceIntervalElapses(bool throwException)
     {
         // Arrange
-        var releaseAsyncLoad = new TaskCompletionSource<TypeMapping?>();
-        int fetches = 0;
-        ElasticMappingResolver? resolver = null;
-        resolver = ElasticMappingResolver.CreateWithLoaders(() =>
+        var timeProvider = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        int fetchCount = 0;
+        using var resolver = new ElasticMappingResolver(() =>
         {
-            if (++fetches > 1)
-                return CreateTextOnlyMapping("current");
+            if (Interlocked.Increment(ref fetchCount) > 1)
+                return CreateTextOnlyMapping("title");
 
-            if (dispose)
-                resolver!.Dispose();
-            else
-                resolver!.RefreshMapping();
-
-            return CreateTextOnlyMapping("stale");
-        }, _ => releaseAsyncLoad.Task, _inferrer, logger: _logger);
-        using var _ = resolver;
-        var asynchronous = resolver.GetMappingAsync("stale", cancellationToken: TestCancellationToken).AsTask();
+            return throwException ? throw new InvalidOperationException("Elasticsearch is unavailable") : null;
+        }, _inferrer, timeProvider, _logger);
 
         // Act
-        var synchronous = resolver.GetMapping("stale");
-        await Task.Run(() => releaseAsyncLoad.SetResult(CreateTextOnlyMapping("stale")), TestCancellationToken);
-
-        // Assert
-        Assert.False(synchronous?.Found);
-        Assert.False((await asynchronous.WaitAsync(TimeSpan.FromSeconds(5), TestCancellationToken))?.Found);
-        Assert.Equal(!dispose, resolver.GetMapping("current")?.Found);
-    }
-
-    [Fact]
-    public async Task GetMapping_WithBothLoadersAndTimeProvider_ThrottlesMissingFieldReloads()
-    {
-        // Arrange
-        var timeProvider = new FakeTimeProvider();
-        int fetches = 0;
-        TypeMapping? Load()
-        {
-            fetches++;
-            return CreateTextOnlyMapping("title");
-        }
-        using var resolver = ElasticMappingResolver.CreateWithLoaders(Load, _ => Task.FromResult(Load()), _inferrer, timeProvider, _logger);
-        Assert.True(resolver.GetMapping("title")?.Found);
-
-        // Act
-        resolver.GetMapping("missing");
-        await resolver.GetMappingAsync("missing", cancellationToken: TestCancellationToken);
-        int throttledFetches = fetches;
+        var failed = await resolver.GetMappingAsync("title", cancellationToken: TestCancellationToken);
+        var throttled = await resolver.GetMappingAsync("title", cancellationToken: TestCancellationToken);
+        int fetchesBeforeInterval = fetchCount;
         timeProvider.Advance(resolver.UnmappedFieldRefreshInterval);
-        await resolver.GetMappingAsync("missing", cancellationToken: TestCancellationToken);
+        var retried = await resolver.GetMappingAsync("title", cancellationToken: TestCancellationToken);
 
         // Assert
-        Assert.Equal(2, throttledFetches);
-        Assert.Equal(3, fetches);
+        Assert.False(failed?.Found);
+        Assert.False(throttled?.Found);
+        Assert.Equal(1, fetchesBeforeInterval);
+        Assert.True(retried?.Found);
     }
 
     [Fact]
-    public async Task CreateWithLoaders_WithCodeMapping_CombinesCodeAndServerMappings()
+    public async Task Dispose_DuringSynchronousLoaderFetch_CompletesAwaitingCallers()
     {
         // Arrange
-        var serverMapping = CreateTextOnlyMapping("title");
-        using var resolver = ElasticMappingResolver.CreateWithLoaders<object>(map => map.Properties(p => p.Keyword("code")), _inferrer,
-            () => serverMapping, _ => Task.FromResult<TypeMapping?>(serverMapping), logger: _logger);
+        using var releaseFetch = new ManualResetEventSlim();
+        var resolver = ElasticMappingResolver.Create(() =>
+        {
+            releaseFetch.Wait(TimeSpan.FromSeconds(5), TestCancellationToken);
+            return CreateTextOnlyMapping("title");
+        }, _inferrer, logger: _logger);
+        var lookup = resolver.GetMappingAsync("title", cancellationToken: TestCancellationToken).AsTask();
 
-        // Act & Assert
-        Assert.IsType<KeywordProperty>(resolver.GetMappingProperty("code"));
-        Assert.IsType<TextProperty>(resolver.GetMappingProperty("title"));
-        resolver.RefreshMapping();
-        Assert.IsType<KeywordProperty>((await resolver.GetMappingAsync("code", cancellationToken: TestCancellationToken))?.Property);
-        Assert.IsType<TextProperty>((await resolver.GetMappingAsync("title", cancellationToken: TestCancellationToken))?.Property);
-    }
+        // Act
+        resolver.Dispose();
+        var completed = await Task.WhenAny(lookup, Task.Delay(TimeSpan.FromSeconds(2), TestCancellationToken));
+        releaseFetch.Set();
 
-    [Fact]
-    public void CreateWithLoaders_WithNullLoader_ThrowsArgumentNullException()
-    {
-        Assert.Throws<ArgumentNullException>(() => ElasticMappingResolver.CreateWithLoaders(null!, _ => Task.FromResult<TypeMapping?>(null)));
-        Assert.Throws<ArgumentNullException>(() => ElasticMappingResolver.CreateWithLoaders(() => null, null!));
-        Assert.Throws<ArgumentNullException>(() => ElasticMappingResolver.CreateWithLoaders<object>(_ => { }, _inferrer, null!, _ => Task.FromResult<TypeMapping?>(null)));
-        Assert.Throws<ArgumentNullException>(() => ElasticMappingResolver.CreateWithLoaders<object>(_ => { }, _inferrer, () => null, null!));
+        // Assert
+        Assert.Same(lookup, completed);
+        Assert.False((await lookup)?.Found);
     }
 
     [Fact]
