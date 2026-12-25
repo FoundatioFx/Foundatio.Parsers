@@ -254,6 +254,23 @@ public class SqlQuerySyntaxTests : TestWithLoggingBase
         });
     }
 
+    [Fact]
+    public Task ToDynamicLinqAsync_WithRequiredClauseInLongList_ReturnsOnlyTheRequiredClause()
+    {
+        return SmallStack.RunAsync(async () =>
+        {
+            // Arrange
+            var parser = new SqlQueryParser(c => c.SetLoggerFactory(Log));
+            string query = String.Join(" OR ", Enumerable.Range(0, 20_000).Select(i => $"Salary:{i}")) + " OR +Salary:1";
+
+            // Act
+            string predicate = await parser.ToDynamicLinqAsync(query, CreateSalaryContext());
+
+            // Assert
+            Assert.Equal("Salary = 1", predicate);
+        });
+    }
+
     [Theory]
     [InlineData(SqlSearchOperator.Contains)]
     [InlineData(SqlSearchOperator.StartsWith)]
@@ -333,6 +350,7 @@ public class SqlQuerySyntaxTests : TestWithLoggingBase
     [InlineData("NOT (", "Salary:1", ")")]
     [InlineData("Salary:2 AND (Salary:3 OR (", "Salary:1", "))")]
     [InlineData("((", "Salary:1", ") AND Salary:2) OR Salary:3")]
+    [InlineData("Salary:1 AND Salary:2 AND (Salary:3 OR Salary:4 OR (", "Salary:1", "))")]
     public Task ToDynamicLinqAsync_WithNestedGroups_RejectsOnlyWhatCouldOverflow(string open, string clause, string close)
     {
         return SmallStack.RunAsync(async () =>

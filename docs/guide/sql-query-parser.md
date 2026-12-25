@@ -488,7 +488,7 @@ catch (ParseException ex)
 Dynamic LINQ and EF Core recurse over the generated predicate, and a stack overflow there ends the process. `ToDynamicLinqAsync` keeps the predicate shallow enough for a 1 MB stack:
 
 - Lists of more than about 50 clauses, or 50 tokens from one search phrase, get extra parentheses. The query still matches the same rows.
-- Groups nested more than 100 levels deep throw a `ValidationException`. A long list inside a nested group counts as several levels. Each switch between `AND` and `OR` without parentheses also counts as a level, although `AllowedMaxNodeDepth` doesn't see it. `ValidateAsync` does not check this limit.
+- Groups nested more than 100 levels deep throw a `ValidationException`. A list inside a nested group can count as several levels. Each switch between `AND` and `OR` without parentheses also counts as a level, although `AllowedMaxNodeDepth` doesn't see it. `ValidateAsync` does not check this limit.
 
 SQL Server has limits of its own and rejects very large queries with a `SqlException`.
 

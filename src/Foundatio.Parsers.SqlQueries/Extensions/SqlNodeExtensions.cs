@@ -80,7 +80,8 @@ public static class SqlNodeExtensions
 
         void AppendOperands(IReadOnlyList<IQueryNode> nodes, GroupOperator joinOperator)
         {
-            bool isBalanced = depth + nodes.Count > MaxUngroupedDepth;
+            // Splitting three operands or fewer doesn't make the list any shallower.
+            bool isBalanced = nodes.Count > 3 && depth + nodes.Count > MaxUngroupedDepth;
             for (int i = 0; i < nodes.Count; i++)
             {
                 if (i > 0)
