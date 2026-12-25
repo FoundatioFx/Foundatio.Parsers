@@ -337,6 +337,7 @@ public class DateRangeExpansionVisitor : ChainableMutatingQueryVisitor
 Log query structure without recording raw terms:
 
 ```csharp
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Foundatio.Parsers.LuceneQueries.Nodes;
 using Foundatio.Parsers.LuceneQueries.Visitors;
@@ -360,9 +361,17 @@ public class QueryLoggingVisitor : ChainableQueryVisitor
 
     private static int CountTerms(IQueryNode node)
     {
-        int count = node is TermNode ? 1 : 0;
-        foreach (var child in node.Children)
-            count += CountTerms(child);
+        int count = 0;
+        var remaining = new Stack<IQueryNode>([node]);
+        while (remaining.TryPop(out var current))
+        {
+            if (current is TermNode)
+                count++;
+
+            foreach (var child in current.Children)
+                remaining.Push(child);
+        }
+
         return count;
     }
 }
