@@ -85,6 +85,26 @@ public class DeepQueryTests : TestWithLoggingBase
     }
 
     [Fact]
+    public Task AcceptAsync_WithVisitorThatLoopsOverVisitAsync_VisitsEveryTerm()
+    {
+        return SmallStack.RunAsync(async () =>
+        {
+            // Arrange
+            var node = new LuceneQueryParser().Parse(CreateClauseList(" OR ", " OR "));
+            var visitor = new LoopingVisitor();
+            var mutatingVisitor = new LoopingMutatingVisitor();
+
+            // Act
+            await visitor.AcceptAsync(node, new QueryVisitorContext());
+            await mutatingVisitor.AcceptAsync(node, new QueryVisitorContext());
+
+            // Assert
+            Assert.Equal(ClauseCount, visitor.Count);
+            Assert.Equal(ClauseCount, mutatingVisitor.Count);
+        });
+    }
+
+    [Fact]
     public Task AcceptAsync_WithLongClauseList_FlowsAsyncLocalsAndExceptions()
     {
         return SmallStack.RunAsync(async () =>
@@ -231,6 +251,38 @@ public class DeepQueryTests : TestWithLoggingBase
             foreach (var child in node.Children)
                 await child.AcceptAsync(this, context);
 
+            return node;
+        }
+    }
+
+    private sealed class LoopingVisitor : ChainableQueryVisitor
+    {
+        public int Count { get; private set; }
+
+        public override async Task VisitAsync(GroupNode node, IQueryVisitorContext context)
+        {
+            foreach (var child in node.Children)
+                await VisitAsync(child, context);
+        }
+
+        public override void Visit(TermNode node, IQueryVisitorContext context) => Count++;
+    }
+
+    private sealed class LoopingMutatingVisitor : ChainableMutatingQueryVisitor
+    {
+        public int Count { get; private set; }
+
+        public override async Task<IQueryNode?> VisitAsync(GroupNode node, IQueryVisitorContext context)
+        {
+            foreach (var child in node.Children)
+                await VisitAsync(child, context);
+
+            return node;
+        }
+
+        public override IQueryNode Visit(TermNode node, IQueryVisitorContext context)
+        {
+            Count++;
             return node;
         }
     }
