@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Foundatio.Parsers.LuceneQueries.Nodes;
 using Foundatio.Parsers.LuceneQueries.Visitors;
 using Pegasus.Common;
+using Pegasus.Common.Tracing;
 
 namespace Foundatio.Parsers.LuceneQueries;
 
@@ -14,7 +15,10 @@ public partial class LuceneQueryParser : IQueryParser
     {
         try
         {
-            var result = Parse(query);
+            // A tracer follows the rules of the grammar, so it needs the generated parser.
+            var result = Tracer == NullTracer.Instance ? LuceneQueryReader.Read(query) : null;
+            result ??= Parse(query);
+
             return Task.FromResult<IQueryNode?>(result);
         }
         catch (FormatException ex) when (ex.InnerException is InsufficientExecutionStackException)
