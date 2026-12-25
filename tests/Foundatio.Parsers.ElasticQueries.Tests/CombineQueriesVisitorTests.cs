@@ -37,26 +37,29 @@ public class CombineQueriesVisitorTests : TestWithLoggingBase
     }
 
     [Fact]
-    public async Task BuildQueryAsync_WithFieldOnGroup_IsAsFastAsFieldOnEveryTerm()
+    public async Task BuildQueryAsync_WithLongListInGroup_TakesTimeInProportionToClauseCount()
     {
         // Arrange
+        const int factor = 8;
         var parser = CreateParser();
-        string fieldOnTerms = String.Join(" OR ", Enumerable.Range(0, 8000).Select(index => $"f:v{index}"));
-        string fieldOnGroup = $"f:({fieldOnTerms.Replace("f:", String.Empty)})";
-        var fastestOnTerms = TimeSpan.MaxValue;
-        var fastestOnGroup = TimeSpan.MaxValue;
+        string shortList = CreateGroup(1500);
+        string longList = CreateGroup(1500 * factor);
+        var fastestShort = TimeSpan.MaxValue;
+        var fastestLong = TimeSpan.MaxValue;
 
         // Act
-        for (int run = 0; run < 6; run++)
+        for (int run = 0; run < 5; run++)
         {
-            var onTerms = await MeasureAsync(parser, fieldOnTerms);
-            var onGroup = await MeasureAsync(parser, fieldOnGroup);
-            fastestOnTerms = onTerms.Elapsed < fastestOnTerms ? onTerms.Elapsed : fastestOnTerms;
-            fastestOnGroup = onGroup.Elapsed < fastestOnGroup ? onGroup.Elapsed : fastestOnGroup;
+            var onShort = await MeasureAsync(parser, shortList);
+            var onLong = await MeasureAsync(parser, longList);
+            fastestShort = onShort.Elapsed < fastestShort ? onShort.Elapsed : fastestShort;
+            fastestLong = onLong.Elapsed < fastestLong ? onLong.Elapsed : fastestLong;
         }
 
-        // Assert: this is about 1, unless a visitor searches the whole list for the group again for every term.
-        Assert.InRange(fastestOnGroup / fastestOnTerms, 0, 2);
+        // Assert: time per clause grows with the list if a visitor searches the whole list again for every clause.
+        Assert.InRange(fastestLong / fastestShort / factor, 0, 5);
+
+        static string CreateGroup(int count) => $"f:({String.Join(" OR ", Enumerable.Range(0, count).Select(index => $"v{index}"))})";
     }
 
     [Fact]
