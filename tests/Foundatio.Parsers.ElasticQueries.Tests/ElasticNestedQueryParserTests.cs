@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Elastic.Clients.Elasticsearch;
 using Elastic.Clients.Elasticsearch.Aggregations;
@@ -2145,6 +2147,142 @@ public class ElasticNestedQueryParserTests : ElasticsearchTestBase
                 Assert.DoesNotContain(parent.ChildB, child => child.Name is "Bob");
             });
         });
+    }
+
+    [Theory]
+    [InlineData("resellers.name:(amazon)", "p1,p4")]
+    [InlineData("resellers.name:(amazon OR ebay)", "p1,p2,p4")]
+    [InlineData("resellers.name:(amazon OR ebay OR walmart)", "p1,p2,p3,p4")]
+    [InlineData("NOT resellers.name:(amazon OR ebay)", "p3,p5")]
+    [InlineData("category:tools AND resellers.name:(amazon OR walmart)", "p1,p3")]
+    [InlineData("category:tools AND NOT resellers.name:(amazon OR ebay)", "p3,p5")]
+    [InlineData("name:p1 OR resellers.name:(ebay OR walmart)", "p1,p2,p3,p4")]
+    public async Task BuildQueryAsync_WithFieldGroupOnNestedField_MatchesNestedObjects(string text, string expectedNames)
+    {
+        // Arrange
+        string index = await CreateResellerIndexAsync();
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseMappings<Product>(Client).UseNested());
+
+        foreach (bool scoring in new[] { true, false })
+        {
+            // Act
+            var query = await parser.BuildQueryAsync(text, new ElasticQueryVisitorContext { UseScoring = scoring });
+            var response = await Client.SearchAsync<Product>(d => d.Indices(index).Query(query), TestCancellationToken);
+            _logger.LogInformation("Scoring {Scoring}: {Request}", scoring, response.GetRequest());
+
+            // Assert
+            Assert.True(response.IsValidResponse, response.DebugInformation);
+            Assert.Equal(0, response.Shards.Failed);
+            Assert.Equal(expectedNames.Split(','), response.Documents.Select(d => d.Name).Order());
+        }
+    }
+
+    [Theory]
+    [InlineData("resellers.name:amazon OR resellers.name:ebay", "p1,p2,p4")]
+    [InlineData("resellers.name:(amazon AND ebay)", "")]
+    [InlineData("resellers.price:(>=20 AND <=40)", "p2,p3,p4")]
+    [InlineData("resellers:(resellers.name:amazon AND resellers.price:>=40)", "p4")]
+    public async Task BuildQueryAsync_WithExistingNestedForms_MatchesNestedObjects(string text, string expectedNames)
+    {
+        // Arrange
+        string index = await CreateResellerIndexAsync();
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseMappings<Product>(Client).UseNested());
+
+        foreach (bool scoring in new[] { true, false })
+        {
+            // Act
+            var query = await parser.BuildQueryAsync(text, new ElasticQueryVisitorContext { UseScoring = scoring });
+            var response = await Client.SearchAsync<Product>(d => d.Indices(index).Query(query), TestCancellationToken);
+            _logger.LogInformation("Scoring {Scoring}: {Request}", scoring, response.GetRequest());
+
+            // Assert
+            Assert.True(response.IsValidResponse, response.DebugInformation);
+            Assert.Equal(0, response.Shards.Failed);
+            Assert.Equal(expectedNames.Split(',', StringSplitOptions.RemoveEmptyEntries), response.Documents.Select(d => d.Name).Order());
+        }
+    }
+
+    [Fact]
+    public async Task BuildQueryAsync_WithFieldGroupOnNestedField_MatchesHandWrittenNestedQuery()
+    {
+        // Arrange
+        string index = await CreateResellerIndexAsync();
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseMappings<Product>(Client).UseNested());
+
+        // Act
+        var query = await parser.BuildQueryAsync("resellers.name:(amazon OR ebay)", new ElasticQueryVisitorContext { UseScoring = true });
+
+        // Assert
+        var actualResponse = await Client.SearchAsync<Product>(d => d.Indices(index).Query(query), TestCancellationToken);
+        string actualRequest = actualResponse.GetRequest();
+        _logger.LogInformation("Actual: {Request}", actualRequest);
+
+        var expectedResponse = await Client.SearchAsync<Product>(d => d.Indices(index)
+            .Query(q => q.Nested(n => n
+                .Path("resellers")
+                .Query(q2 => q2.Bool(b => b
+                    .Should(
+                        s => s.Term(t => t.Field("resellers.name").Value("amazon")),
+                        s => s.Term(t => t.Field("resellers.name").Value("ebay")))
+                    .MinimumShouldMatch(1))))), TestCancellationToken);
+        string expectedRequest = expectedResponse.GetRequest();
+        _logger.LogInformation("Expected: {Request}", expectedRequest);
+
+        Assert.Equal(expectedRequest, actualRequest);
+        Assert.True(actualResponse.IsValidResponse, actualResponse.DebugInformation);
+        Assert.Equal(3, actualResponse.Total);
+    }
+
+    [Fact]
+    public async Task BuildQueryAsync_WithFieldGroupOnNestedFieldAndNestedFilter_AppliesFilterToSameNestedObject()
+    {
+        // Arrange
+        string index = await CreateResellerIndexAsync();
+        var parser = new ElasticQueryParser(c => c
+            .SetLoggerFactory(Log)
+            .UseMappings<Product>(Client)
+            .UseNestedFilter((path, _, _, _) => path is "resellers" ? (Query?)new TermQuery("resellers.name", "amazon") : null)
+            .UseNested());
+
+        // Act
+        var query = await parser.BuildQueryAsync("resellers.price:(10 OR 50)", new ElasticQueryVisitorContext { UseScoring = true });
+        var response = await Client.SearchAsync<Product>(d => d.Indices(index).Query(query), TestCancellationToken);
+        _logger.LogInformation("Request: {Request}", response.GetRequest());
+
+        // Assert
+        // p4 has a reseller at 50, but it is ebay: the filter and the price must match one reseller.
+        Assert.True(response.IsValidResponse, response.DebugInformation);
+        Assert.Equal(0, response.Shards.Failed);
+        Assert.Equal(["p1"], response.Documents.Select(d => d.Name));
+    }
+
+    private async Task<string> CreateResellerIndexAsync()
+    {
+        string index = await CreateRandomIndexAsync<Product>(d => d.Properties(p => p
+            .Keyword("name")
+            .Keyword("category")
+            .Nested("resellers", o => o.Properties(p1 => p1
+                .Keyword("name")
+                .DoubleNumber("price")
+            ))
+        ));
+
+        var indexed = await Client.IndexManyAsync([
+            new Product { Name = "p1", Category = "tools", Resellers = { new Reseller { Name = "amazon", Price = 10 } } },
+            new Product { Name = "p2", Category = "toys", Resellers = { new Reseller { Name = "ebay", Price = 20 } } },
+            new Product { Name = "p3", Category = "tools", Resellers = { new Reseller { Name = "walmart", Price = 30 } } },
+            new Product
+            {
+                Name = "p4",
+                Category = "toys",
+                Resellers = { new Reseller { Name = "amazon", Price = 40 }, new Reseller { Name = "ebay", Price = 50 } }
+            },
+            new Product { Name = "p5", Category = "tools" }
+        ], index, TestCancellationToken);
+        Assert.False(indexed.Errors, indexed.DebugInformation);
+        await Client.Indices.RefreshAsync(index, cancellationToken: TestCancellationToken);
+
+        return index;
     }
 
     public class FilteredItemsDoc
