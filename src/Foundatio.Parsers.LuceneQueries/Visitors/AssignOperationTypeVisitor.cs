@@ -55,7 +55,10 @@ public class AssignOperationTypeVisitor : ChainableQueryVisitor
             context.AddValidationError($"Aggregations ({node.Field}) must specify a field.");
 
         if (node.Field != null && node.Field.StartsWith("@"))
+        {
+            node.SetOperationTypeVisitor(this);
             return;
+        }
 
         node.SetOperationType(node.Field);
         node.Field = node.Term;

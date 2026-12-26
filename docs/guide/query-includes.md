@@ -19,6 +19,8 @@ Include a stored query using the `@include:` prefix:
 @include:name
 ```
 
+Inside `terms:(...)` and `tophits:(...)`, `@include` is a modifier for the aggregation. For example, `terms:(status @include:active)` limits the buckets to the term `active`, even when the request has a named include resolver.
+
 ### Simple Example
 
 ```csharp
@@ -63,6 +65,31 @@ query = await parser.BuildQueryAsync("@include:active AND @include:recent");
 // Combine with other conditions
 query = await parser.BuildQueryAsync("@include:active AND category:electronics");
 ```
+
+## With Aggregations
+
+An include can also hold saved aggregations. `UseIncludes` sets the resolver for search queries only, so set one on the context when you build aggregations:
+
+```csharp
+using Foundatio.Parsers.ElasticQueries;
+using Foundatio.Parsers.ElasticQueries.Visitors;
+using Foundatio.Parsers.LuceneQueries.Extensions;
+using Foundatio.Parsers.LuceneQueries.Visitors;
+
+var includes = new Dictionary<string, string> {
+    { "price-range", "min:price max:price" }
+};
+IncludeResolver resolver = name => Task.FromResult(includes.GetValueOrDefault(name));
+
+var parser = new ElasticQueryParser(c => c.UseIncludes(resolver));
+var context = new ElasticQueryVisitorContext();
+context.SetIncludeResolver(resolver);
+
+// Same as date:(created min:price max:price)
+var aggregations = await parser.BuildAggregationsAsync("date:(created @include:price-range)", context);
+```
+
+Included aggregations are built at any include priority below 10000, where the aggregations are combined. Keep the default priority unless you have a reason to change it: field resolution runs at 10 and validation at 30, so an include that expands later skips field aliases and limits such as `RestrictedOperations`.
 
 ## Dynamic Include Resolution
 

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -9,6 +10,7 @@ using Foundatio.Parsers.ElasticQueries.Visitors;
 using Foundatio.Parsers.LuceneQueries;
 using Foundatio.Parsers.LuceneQueries.Extensions;
 using Foundatio.Parsers.LuceneQueries.Nodes;
+using Foundatio.Parsers.LuceneQueries.Visitors;
 using Foundatio.Xunit;
 using Xunit;
 
@@ -545,6 +547,135 @@ public class SyntaxCompatibilityTests : TestWithLoggingBase
     }
 
     [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    public async Task BuildAggregationsAsync_WithIncludeModifiersAndRequestIncludeResolver_PreservesModifiers(int includePriority)
+    {
+        // Arrange
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseIncludes(_ => "max:price", priority: includePriority));
+        var context = new ElasticQueryVisitorContext().SetIncludeResolver(_ => Task.FromResult<string?>("max:price"));
+
+        // Act
+        var aggregations = await parser.BuildAggregationsAsync("terms:(status @exclude:/b.*/ @include:/a.*/ tophits:(_ @include:title))", context);
+
+        // Assert
+        Assert.NotNull(aggregations);
+        var terms = aggregations.ToDictionary()["terms_status"];
+        Assert.Equal("a.*", terms.Terms!.Include?.RegexPattern);
+        Assert.Equal("b.*", terms.Terms.Exclude?.RegexPattern);
+        var topHits = Assert.Single(terms.Aggregations!).Value.TopHits;
+        Assert.Equal(Fields.FromString("title"), topHits!.Source!.Match(_ => null, filter => filter?.Includes));
+        Assert.Empty(context.GetValidationResult().ReferencedIncludes);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(15)]
+    public async Task BuildAggregationsAsync_WithNamedIncludeInDateHistogram_AddsSavedMetric(int includePriority)
+    {
+        // Arrange
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseIncludes(_ => "max:price", priority: includePriority));
+        var context = new ElasticQueryVisitorContext().SetIncludeResolver(_ => Task.FromResult<string?>("max:price"));
+
+        // Act
+        var aggregations = await parser.BuildAggregationsAsync("date:(created @include:metrics)", context);
+
+        // Assert
+        Assert.NotNull(aggregations);
+        var histogram = aggregations.ToDictionary()["date_created"];
+        Assert.NotNull(histogram.Aggregations);
+        Assert.NotNull(histogram.Aggregations["max_price"].Max);
+    }
+
+    [Theory]
+    [InlineData("@include:saved")]
+    [InlineData("@include:outer")]
+    public async Task BuildAggregationsAsync_WithNamedIncludeAtDefaultPriority_AddsSavedMetric(string expression)
+    {
+        // Arrange
+        Task<string?> Resolve(string name) => Task.FromResult<string?>(name is "outer" ? "@include:saved" : "max:price");
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseIncludes(Resolve));
+        var context = new ElasticQueryVisitorContext().SetIncludeResolver(Resolve);
+
+        // Act
+        var aggregations = await parser.BuildAggregationsAsync(expression, context);
+
+        // Assert
+        Assert.NotNull(aggregations);
+        var metric = Assert.Single(aggregations.ToDictionary());
+        Assert.Equal("max_price", metric.Key);
+        Assert.NotNull(metric.Value.Max);
+    }
+
+    [Fact]
+    public async Task ValidateAggregationsAsync_WithRestrictedOperationInNamedInclude_ReportsError()
+    {
+        // Arrange
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseIncludes(_ => "max:price"));
+        var context = new ElasticQueryVisitorContext();
+        context.SetIncludeResolver(_ => Task.FromResult<string?>("max:price"));
+        var options = new QueryValidationOptions();
+        options.RestrictedOperations.Add(AggregationType.Max);
+
+        // Act
+        var result = await parser.ValidateAggregationsAsync("date:(created @include:saved)", options, context);
+
+        // Assert
+        Assert.False(result.IsValid);
+        Assert.Contains(AggregationType.Max, result.Operations.Keys);
+        Assert.Contains("restricted from use", Assert.Single(result.ValidationErrors).Message);
+    }
+
+    [Theory]
+    [InlineData(-1, "@include:saved")]
+    [InlineData(-1, "date:(created @include:saved)")]
+    [InlineData(0, "@include:saved")]
+    [InlineData(0, "@include:outer")]
+    [InlineData(0, "date:(created @include:saved)")]
+    [InlineData(0, "terms:(status @include:active date:(created @include:outer))")]
+    [InlineData(15, "@include:saved")]
+    [InlineData(15, "date:(created @include:saved)")]
+    public async Task BuildAggregationsAsync_WithDirectlyAddedIncludeVisitor_AssignsEachOperationTypeOnce(int includePriority, string expression)
+    {
+        // Arrange
+        var operationTypeVisitor = new RecordingOperationTypeVisitor();
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log)
+            .ReplaceAggregationVisitor<AssignOperationTypeVisitor>(operationTypeVisitor, 0)
+            .AddAggregationVisitor(new IncludeVisitor(), includePriority));
+        var context = new ElasticQueryVisitorContext();
+        context.SetIncludeResolver(name => Task.FromResult<string?>(name is "outer" ? "@include:saved" : "max:price"));
+
+        // Act
+        var aggregations = await parser.BuildAggregationsAsync(expression, context);
+
+        // Assert
+        Assert.NotNull(aggregations);
+        Assert.Single(GetAggregationNames(aggregations), "max_price");
+        Assert.Contains(AggregationType.Max, context.GetValidationResult().Operations.Keys);
+        Assert.Equal(operationTypeVisitor.Terms.Distinct().Count(), operationTypeVisitor.Terms.Count);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(15)]
+    public async Task BuildAggregationsAsync_WithIncludedTermThatHasNoOperation_ReportsSingleError(int includePriority)
+    {
+        // Arrange
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseIncludes(_ => "price", priority: includePriority));
+        var context = new ElasticQueryVisitorContext();
+        context.SetIncludeResolver(_ => Task.FromResult<string?>("price"));
+
+        // Act
+        var exception = await Assert.ThrowsAsync<QueryValidationException>(() => parser.BuildAggregationsAsync("date:(created @include:saved)", context));
+
+        // Assert
+        Assert.NotNull(exception.Result);
+        Assert.Equal("Aggregations (price) must specify a field.", Assert.Single(exception.Result.ValidationErrors).Message);
+    }
+
+    [Theory]
     [InlineData("terms:(!category)", "!", "category")]
     [InlineData("terms:(NOT category)", "NOT", "category")]
     [InlineData("terms:(NOT +category)", "NOT", "category")]
@@ -747,4 +878,17 @@ public class SyntaxCompatibilityTests : TestWithLoggingBase
             if (defaultFields is not null)
                 c.SetDefaultFields(defaultFields);
         });
+
+    private static IEnumerable<string> GetAggregationNames(AggregationMap map) => map.Aggregations.SelectMany(child => GetAggregationNames(child).Prepend(child.Name));
+
+    private sealed class RecordingOperationTypeVisitor : AssignOperationTypeVisitor
+    {
+        public List<TermNode> Terms { get; } = [];
+
+        public override void Visit(TermNode node, IQueryVisitorContext context)
+        {
+            Terms.Add(node);
+            base.Visit(node, context);
+        }
+    }
 }
