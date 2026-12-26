@@ -1244,9 +1244,7 @@ public class ElasticNestedQueryParserTests : ElasticsearchTestBase
             .Query(q => q.Nested(n => n
                 .Path("nested")
                 .Query(q2 => q2.Bool(b => b.Should(
-                    s1 => s1.Bool(b2 => b2.MustNot(mn => mn.Nested(n2 => n2
-                        .Path("nested")
-                        .Query(nq => nq.Match(m => m.Field("nested.field1").Query("excluded")))))),
+                    s1 => s1.Bool(b2 => b2.MustNot(mn => mn.Match(m => m.Field("nested.field1").Query("excluded")))),
                     s2 => s2.Term(t => t.Field("nested.field4").Value(10))
                 ).MinimumShouldMatch(1))))), TestCancellationToken);
 
@@ -1254,7 +1252,8 @@ public class ElasticNestedQueryParserTests : ElasticsearchTestBase
         _logger.LogInformation("Expected: {Request}", expectedRequest);
 
         Assert.Equal(expectedRequest, actualRequest);
-        Assert.Equal(expectedResponse.Total, actualResponse.Total);
+        Assert.True(actualResponse.IsValidResponse, actualResponse.DebugInformation);
+        Assert.Equal("parent2", Assert.Single(actualResponse.Documents).Field1);
     }
 
     public class MyDeeplyNestedType
@@ -2246,6 +2245,55 @@ public class ElasticNestedQueryParserTests : ElasticsearchTestBase
 
         // Act
         var query = await parser.BuildQueryAsync("resellers.price:(10 OR 50)", new ElasticQueryVisitorContext { UseScoring = true });
+        var response = await Client.SearchAsync<Product>(d => d.Indices(index).Query(query), TestCancellationToken);
+        _logger.LogInformation("Request: {Request}", response.GetRequest());
+
+        // Assert
+        // p4 has a reseller at 50, but it is ebay: the filter and the price must match one reseller.
+        Assert.True(response.IsValidResponse, response.DebugInformation);
+        Assert.Equal(0, response.Shards.Failed);
+        Assert.Equal(["p1"], response.Documents.Select(d => d.Name));
+    }
+
+    [Theory]
+    [InlineData("resellers:(resellers.name:(amazon OR ebay) AND resellers.price:>=40)", "p4")]
+    [InlineData("resellers:(NOT resellers.name:(amazon OR ebay) AND resellers.price:>=20)", "p3")]
+    [InlineData("resellers:(-resellers:(resellers.name:amazon) OR resellers.price:20)", "p2,p3,p4")]
+    [InlineData("resellers:(resellers.price:(10 OR 50))", "p1,p4")]
+    [InlineData("resellers.name:(amazon OR resellers.name:(walmart))", "p1,p3,p4")]
+    public async Task BuildQueryAsync_WithNestedGroupInsideNestedGroup_MatchesNestedObjects(string text, string expectedNames)
+    {
+        // Arrange
+        string index = await CreateResellerIndexAsync();
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseMappings<Product>(Client).UseNested());
+
+        foreach (bool scoring in new[] { true, false })
+        {
+            // Act
+            var query = await parser.BuildQueryAsync(text, new ElasticQueryVisitorContext { UseScoring = scoring });
+            var response = await Client.SearchAsync<Product>(d => d.Indices(index).Query(query), TestCancellationToken);
+            _logger.LogInformation("Scoring {Scoring}: {Request}", scoring, response.GetRequest());
+
+            // Assert
+            Assert.True(response.IsValidResponse, response.DebugInformation);
+            Assert.Equal(0, response.Shards.Failed);
+            Assert.Equal(expectedNames.Split(','), response.Documents.Select(d => d.Name).Order());
+        }
+    }
+
+    [Fact]
+    public async Task BuildQueryAsync_WithNestedGroupInsideNestedGroupAndNestedFilter_AppliesFilterToSameNestedObject()
+    {
+        // Arrange
+        string index = await CreateResellerIndexAsync();
+        var parser = new ElasticQueryParser(c => c
+            .SetLoggerFactory(Log)
+            .UseMappings<Product>(Client)
+            .UseNestedFilter((path, _, _, _) => path is "resellers" ? (Query?)new TermQuery("resellers.name", "amazon") : null)
+            .UseNested());
+
+        // Act
+        var query = await parser.BuildQueryAsync("resellers:(resellers.price:(10 OR 50))", new ElasticQueryVisitorContext { UseScoring = true });
         var response = await Client.SearchAsync<Product>(d => d.Indices(index).Query(query), TestCancellationToken);
         _logger.LogInformation("Request: {Request}", response.GetRequest());
 
