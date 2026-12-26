@@ -5,4 +5,10 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Foundatio.Parsers.LuceneQueries\Foundatio.Parsers.LuceneQueries.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Pegasus" Version="4.1.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <PegGrammar Include="Reference\ReferenceLuceneQueryParser.peg" />
+  </ItemGroup>
 </Project>

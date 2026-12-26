@@ -2,7 +2,22 @@ namespace Foundatio.Parsers.Benchmarks;
 
 internal static class BenchmarkQueries
 {
+    public const string SingleTerm = "status:active";
+
     public const string Typical = "type:error (status:open OR status:regressed) date:[now-7d TO now] -tag:ignored";
+
+    /// <summary>The typical query while someone is still typing it. It is valid, and the operator at the end is ignored.</summary>
+    public const string TrailingOperator = Typical + " AND ";
+
+    /// <summary>The typical query without its closing parenthesis, so parsing fails at the end of the text.</summary>
+    public const string MissingClosingParenthesis = "type:error (status:open OR status:regressed date:[now-7d TO now] -tag:ignored";
+
+    /// <summary><c>level:1 AND (level:2 OR (level:3 AND (level:4)))</c></summary>
+    public static string NestedGroups(int depth)
+    {
+        var levels = Enumerable.Range(1, depth - 1).Select(level => $"level:{level} {(level % 2 is 1 ? "AND" : "OR")} (");
+        return $"{String.Concat(levels)}level:{depth}{new string(')', depth - 1)}";
+    }
 
     /// <summary><c>id:(1 OR 2 OR 3)</c></summary>
     public static string FieldGroup(int valueCount)
