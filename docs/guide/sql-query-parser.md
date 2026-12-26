@@ -359,6 +359,8 @@ var parser = new SqlQueryParser(c => c
     }));
 ```
 
+Each parser builds the fields for an entity type on the first `GetContext` call and reuses them. Parsers do not share fields, so two parsers with different filters over the same entity type each see only their own. If you replace a filter or the field depth later, the next `GetContext` call builds the fields again; a context you already hold keeps the fields it was given. A filter runs only when the fields are built, so it must return the same answer for the same property or navigation every time.
+
 ## Complete Example
 
 ```csharp
