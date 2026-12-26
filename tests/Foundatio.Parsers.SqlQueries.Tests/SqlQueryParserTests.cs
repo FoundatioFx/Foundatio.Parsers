@@ -27,6 +27,100 @@ public class SqlQueryParserTests : TestWithLoggingBase
     }
 
     [Theory]
+    [InlineData("property", "Salary")]
+    [InlineData("navigation", "CurrentCompany.Name")]
+    [InlineData("skip-navigation", "Companies.Name")]
+    [InlineData("depth", "CurrentCompany.Name")]
+    public void GetContext_AfterFieldSettingChanges_RebuildsFields(string setting, string hiddenField)
+    {
+        // Arrange
+        using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>()
+            .UseSqlServer()
+            .Options);
+        var parser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log));
+        var before = parser.GetContext(db.Employees.EntityType);
+
+        // Act
+        _ = setting switch
+        {
+            "property" => parser.Configuration.UseEntityTypePropertyFilter(property => property.Name != nameof(Employee.Salary)),
+            "navigation" => parser.Configuration.UseEntityTypeNavigationFilter(navigation => navigation.Name != nameof(Employee.CurrentCompany)),
+            "skip-navigation" => parser.Configuration.UseEntityTypeSkipNavigationFilter(navigation => navigation.Name != nameof(Employee.Companies)),
+            "depth" => parser.Configuration.SetFieldDepth(0),
+            _ => throw new ArgumentOutOfRangeException(nameof(setting), setting, null)
+        };
+        var after = parser.GetContext(db.Employees.EntityType);
+
+        // Assert
+        Assert.NotNull(before.Fields);
+        Assert.NotNull(after.Fields);
+        Assert.NotNull(after.ValidationOptions);
+        Assert.Contains(before.Fields, field => field.FullName == hiddenField);
+        Assert.DoesNotContain(after.Fields, field => field.FullName == hiddenField);
+        Assert.DoesNotContain(hiddenField, after.ValidationOptions.AllowedFields);
+    }
+
+    [Fact]
+    public void GetContext_CalledTwice_BuildsFieldsOnceAndReturnsSeparateLists()
+    {
+        // Arrange
+        using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>()
+            .UseSqlServer()
+            .Options);
+        int filterCalls = 0;
+        var parser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log).UseEntityTypePropertyFilter(_ =>
+        {
+            filterCalls++;
+            return true;
+        }));
+
+        // Act
+        var first = parser.GetContext(db.Employees.EntityType);
+        int filterCallsAfterFirstContext = filterCalls;
+        Assert.NotNull(first.Fields);
+        first.Fields.Add(new EntityFieldInfo { Name = "age", FullName = "age" });
+        var second = parser.GetContext(db.Employees.EntityType);
+
+        // Assert
+        Assert.NotNull(second.Fields);
+        Assert.True(filterCallsAfterFirstContext > 0);
+        Assert.Equal(filterCallsAfterFirstContext, filterCalls);
+        Assert.DoesNotContain(second.Fields, field => field.FullName == "age");
+    }
+
+    [Fact]
+    public async Task GetContext_WithPropertyFilter_HidesPropertyAnotherParserExposes()
+    {
+        // Arrange
+        using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>()
+            .UseSqlServer()
+            .Options);
+        var entityType = db.Employees.EntityType;
+        var unfilteredParser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log));
+        var filteredParser = new SqlQueryParser(configuration => configuration
+            .SetLoggerFactory(Log)
+            .UseEntityTypePropertyFilter(property => property.Name != nameof(Employee.Salary)));
+
+        // Act
+        var unfilteredContext = unfilteredParser.GetContext(entityType);
+        var filteredContext = filteredParser.GetContext(entityType);
+        var filteredValidation = await filteredParser.ValidateAsync("Salary:1", filteredParser.GetContext(entityType));
+        string unfilteredPredicate = await unfilteredParser.ToDynamicLinqAsync("Salary:1", unfilteredParser.GetContext(entityType));
+
+        // Assert
+        Assert.NotNull(unfilteredContext.Fields);
+        Assert.NotNull(filteredContext.Fields);
+        Assert.NotNull(filteredContext.ValidationOptions);
+        Assert.Contains(unfilteredContext.Fields, field => field.FullName == "Salary");
+        Assert.DoesNotContain(filteredContext.Fields, field => field.FullName == "Salary");
+        Assert.DoesNotContain("Salary", filteredContext.ValidationOptions.AllowedFields);
+        Assert.False(filteredValidation.IsValid);
+        Assert.Contains("Salary", filteredValidation.Message);
+        await Assert.ThrowsAsync<ValidationException>(() => filteredParser.ToDynamicLinqAsync("Salary:1", filteredParser.GetContext(entityType)));
+        Assert.Equal("Salary = 1", unfilteredPredicate);
+    }
+
+    [Theory]
     [InlineData("field:+term")]
     [InlineData("field:-term")]
     [InlineData("field:!term")]

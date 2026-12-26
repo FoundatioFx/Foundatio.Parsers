@@ -70,7 +70,7 @@ public class SqlQueryParser : LuceneQueryParser
         }
     }
 
-    private static readonly ConcurrentDictionary<IEntityType, List<EntityFieldInfo>> _entityFieldCache = new();
+    private readonly ConcurrentDictionary<IEntityType, (EntityFieldSettings Settings, List<EntityFieldInfo> Fields)> _entityFieldCache = new();
     public async Task<QueryValidationResult> ValidateAsync(string query, SqlQueryVisitorContext context)
     {
         var node = await ParseAsync(query, context).AnyContext();
@@ -91,14 +91,22 @@ public class SqlQueryParser : LuceneQueryParser
         return await GenerateSqlVisitor.RunAsync(node, context).AnyContext();
     }
 
+    /// <summary>
+    /// Creates a visitor context for <paramref name="entityType"/> with the fields this parser's
+    /// <see cref="Configuration"/> exposes.
+    /// </summary>
+    /// <remarks>
+    /// The fields are built from <see cref="SqlQueryParserConfiguration.EntityTypePropertyFilter"/>,
+    /// <see cref="SqlQueryParserConfiguration.EntityTypeNavigationFilter"/>,
+    /// <see cref="SqlQueryParserConfiguration.EntityTypeSkipNavigationFilter"/> and
+    /// <see cref="SqlQueryParserConfiguration.MaxFieldDepth"/>, and this parser caches them for each entity type.
+    /// Parsers never share the cache. Replacing a filter or the field depth takes effect on the next call, which
+    /// builds the fields again; a context created earlier keeps the fields it was given. A filter runs only when
+    /// the fields are built, so it must always give the same answer for the same property or navigation.
+    /// </remarks>
     public SqlQueryVisitorContext GetContext(IEntityType entityType)
     {
-        if (!_entityFieldCache.TryGetValue(entityType, out var fields))
-        {
-            fields = new List<EntityFieldInfo>();
-            AddEntityFields(fields, null, entityType);
-            _entityFieldCache.TryAdd(entityType, fields);
-        }
+        var fields = GetEntityFields(entityType);
 
         // make copy of fields list to avoid modifying the cached list
         fields = fields.ToList();
@@ -115,7 +123,25 @@ public class SqlQueryParser : LuceneQueryParser
         };
     }
 
-    private void AddEntityFields(List<EntityFieldInfo> fields, EntityFieldInfo? parent, IEntityType entityType, Stack<IEntityType>? entityTypeStack = null, string? prefix = null, int depth = 0)
+    private List<EntityFieldInfo> GetEntityFields(IEntityType entityType)
+    {
+        var settings = new EntityFieldSettings(
+            Configuration.EntityTypePropertyFilter,
+            Configuration.EntityTypeNavigationFilter,
+            Configuration.EntityTypeSkipNavigationFilter,
+            Configuration.MaxFieldDepth);
+
+        if (_entityFieldCache.TryGetValue(entityType, out var cached) && cached.Settings == settings)
+            return cached.Fields;
+
+        var fields = new List<EntityFieldInfo>();
+        AddEntityFields(fields, null, entityType, settings);
+        _entityFieldCache[entityType] = (settings, fields);
+
+        return fields;
+    }
+
+    private static void AddEntityFields(List<EntityFieldInfo> fields, EntityFieldInfo? parent, IEntityType entityType, EntityFieldSettings settings, Stack<IEntityType>? entityTypeStack = null, string? prefix = null, int depth = 0)
     {
         entityTypeStack ??= new Stack<IEntityType>();
 
@@ -124,14 +150,14 @@ public class SqlQueryParser : LuceneQueryParser
 
         entityTypeStack.Push(entityType);
 
-        if (depth > Configuration.MaxFieldDepth)
+        if (depth > settings.MaxFieldDepth)
             return;
 
         prefix ??= "";
 
         foreach (var property in entityType.GetProperties())
         {
-            if (!Configuration.EntityTypePropertyFilter(property))
+            if (!settings.PropertyFilter(property))
                 continue;
 
             string propertyPath = prefix + property.Name;
@@ -150,7 +176,7 @@ public class SqlQueryParser : LuceneQueryParser
 
         foreach (var nav in entityType.GetNavigations())
         {
-            if (!Configuration.EntityTypeNavigationFilter(nav))
+            if (!settings.NavigationFilter(nav))
                 continue;
 
             string propertyPath = prefix + nav.Name;
@@ -166,12 +192,12 @@ public class SqlQueryParser : LuceneQueryParser
             };
             fields.Add(navFieldInfo);
 
-            AddEntityFields(fields, navFieldInfo, nav.TargetEntityType, entityTypeStack, propertyPath + ".", depth + 1);
+            AddEntityFields(fields, navFieldInfo, nav.TargetEntityType, settings, entityTypeStack, propertyPath + ".", depth + 1);
         }
 
         foreach (var skipNav in entityType.GetSkipNavigations())
         {
-            if (!Configuration.EntityTypeSkipNavigationFilter(skipNav))
+            if (!settings.SkipNavigationFilter(skipNav))
                 continue;
 
             string propertyPath = prefix + skipNav.Name;
@@ -186,11 +212,17 @@ public class SqlQueryParser : LuceneQueryParser
             };
             fields.Add(navFieldInfo);
 
-            AddEntityFields(fields, navFieldInfo, skipNav.TargetEntityType, entityTypeStack, propertyPath + ".", depth + 1);
+            AddEntityFields(fields, navFieldInfo, skipNav.TargetEntityType, settings, entityTypeStack, propertyPath + ".", depth + 1);
         }
 
         entityTypeStack.Pop();
     }
+
+    private readonly record struct EntityFieldSettings(
+        EntityTypePropertyFilter PropertyFilter,
+        EntityTypeNavigationFilter NavigationFilter,
+        EntityTypeSkipNavigationFilter SkipNavigationFilter,
+        int MaxFieldDepth);
 
     private void SetupQueryVisitorContextDefaults(IQueryVisitorContext context)
     {
