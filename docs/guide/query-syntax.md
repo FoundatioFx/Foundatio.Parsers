@@ -538,7 +538,7 @@ Quoted values and regex bodies follow different rules. They accept these backsla
 | `field:"a\.b"` | Quoted term; raw value `a\.b`, unescaped value `a.b` |
 | `field:/a\.b/` | Regex term; raw value `a\.b`, unescaped value `a.b` |
 
-These rules come from the [Foundatio grammar](https://github.com/FoundatioFx/Foundatio.Parsers/blob/main/src/Foundatio.Parsers.LuceneQueries/LuceneQueryParser.peg); they differ from [Elasticsearch's reserved-character rules](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query). AST parsing preserves the syntax; backend translation determines execution. The default Elasticsearch query builder now preserves literal wildcards and translates regex, while other backends have separate contracts. See [Wildcard Queries](#wildcard-queries) and [Regex Queries](#regex-queries).
+These rules come from the [Foundatio parser](https://github.com/FoundatioFx/Foundatio.Parsers/blob/main/src/Foundatio.Parsers.LuceneQueries/LuceneQueryReader.cs); they differ from [Elasticsearch's reserved-character rules](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query). AST parsing preserves the syntax; backend translation determines execution. The default Elasticsearch query builder now preserves literal wildcards and translates regex, while other backends have separate contracts. See [Wildcard Queries](#wildcard-queries) and [Regex Queries](#regex-queries).
 
 ```csharp
 // Escape colon in value (the C# string needs a second backslash)

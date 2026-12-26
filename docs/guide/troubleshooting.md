@@ -44,6 +44,25 @@ catch (FormatException ex)
 "url:\"https://example.com\""
 ```
 
+### Groups Nested Too Deeply
+
+**Error:** `Group expressions are nested too deeply`
+
+**Cause:** Every nested group needs stack, and the query nests more groups than the calling thread has room for: roughly 3,000 on a 1 MB stack, or 2,000 when every group has a field, as in `field:(...)`. The parser stops before the stack overflows and throws a `FormatException` whose `InnerException` is an `InsufficientExecutionStackException`. The length of a query without nested groups is not limited this way.
+
+**Solution:** Handle it like any other parse error. The inner exception tells it apart from a syntax error: the same query can parse on a thread with a larger stack.
+
+```csharp
+try
+{
+    var result = await parser.ParseAsync(query);
+}
+catch (FormatException ex) when (ex.InnerException is InsufficientExecutionStackException)
+{
+    Console.WriteLine("The query nests too many groups.");
+}
+```
+
 ### Empty Query
 
 **Error:** Query returns no results or empty AST.
