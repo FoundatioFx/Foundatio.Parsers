@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Linq;
 using Foundatio.Parsers.LuceneQueries.Extensions;
 using Foundatio.Parsers.LuceneQueries.Nodes;
 using Xunit;
@@ -230,5 +232,86 @@ public class QueryNodeExtensionsTests
         // Assert
         Assert.Same(root, boundary.Parent);
         Assert.Equal(boundaryIsNegated, result);
+    }
+
+    [Theory]
+    [InlineData("status:((open OR closed))", "status,status")]
+    [InlineData("status:(open OR (closed OR pending))", "status,status,status")]
+    [InlineData("status:((open OR closed) AND pending)", "status,status,status")]
+    [InlineData("tags:((urgent OR important) AND customer)", "tags,tags,tags")]
+    [InlineData("status:(open OR type:(bug OR (task)) OR (closed))", "status,type,type,status")]
+    [InlineData("status:(NOT (open OR closed))", "status,status")]
+    [InlineData("age:(([1 TO 5] OR [7 TO 9]))", "age,age")]
+    public void GetDefaultFields_WithParenthesesInsideFieldGroup_ReturnsNearestFieldGroup(string query, string expectedFields)
+    {
+        // Arrange
+        var parser = new LuceneQueryParser();
+        var root = parser.Parse(query);
+
+        // Act
+        var fields = GetUnqualifiedClauses(root).Select(clause => Assert.Single(clause.GetDefaultFields(["title"])!));
+
+        // Assert
+        Assert.Equal(expectedFields.Split(','), fields);
+    }
+
+    [Theory]
+    [InlineData("open", "title")]
+    [InlineData("(open OR (closed))", "title,title")]
+    [InlineData("status:(open) (closed)", "status,title")]
+    [InlineData("(closed) status:(open OR pending)", "title,status,status")]
+    [InlineData("status:(open OR pending OR review)", "status,status,status")]
+    public void GetDefaultFields_WithoutNestedParentheses_KeepsFieldGroupAndRootDefaults(string query, string expectedFields)
+    {
+        // Arrange
+        var parser = new LuceneQueryParser();
+        var root = parser.Parse(query);
+
+        // Act
+        var fields = GetUnqualifiedClauses(root).Select(clause => Assert.Single(clause.GetDefaultFields(["title"])!));
+
+        // Assert
+        Assert.Equal(expectedFields.Split(','), fields);
+    }
+
+    [Fact]
+    public void GetDefaultFields_WithFieldOnGroupWithoutParentheses_UsesOnlyParenthesizedGroups()
+    {
+        // Arrange
+        // The parser only puts a field on a parenthesized group. A field on any other group does not
+        // open a scope, the same boundary GetGroupNode uses.
+        var term = new TermNode { Term = "open" };
+        var root = new GroupNode
+        {
+            Left = new GroupNode
+            {
+                Field = "status",
+                HasParens = true,
+                Left = new GroupNode { Field = "ignored", Left = term }
+            }
+        };
+
+        // Act
+        string[]? fields = term.GetDefaultFields(["title"]);
+
+        // Assert
+        Assert.Null(root.Parent);
+        Assert.Equal("status", Assert.Single(fields!));
+    }
+
+    private static IEnumerable<IFieldQueryNode> GetUnqualifiedClauses(IQueryNode node)
+    {
+        if (node is GroupNode group)
+        {
+            foreach (var child in group.Children)
+            {
+                foreach (var clause in GetUnqualifiedClauses(child))
+                    yield return clause;
+            }
+        }
+        else if (node is IFieldQueryNode { Field: null } clause)
+        {
+            yield return clause;
+        }
     }
 }

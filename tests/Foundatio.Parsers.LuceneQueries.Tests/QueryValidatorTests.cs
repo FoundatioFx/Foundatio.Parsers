@@ -61,6 +61,25 @@ public class QueryValidatorTests : TestWithLoggingBase
         Assert.False(info.IsValid);
     }
 
+    [Theory]
+    [InlineData("status:((open OR closed))")]
+    [InlineData("status:(open OR (closed OR pending))")]
+    [InlineData("status:((open OR closed) AND pending)")]
+    public async Task ValidateQueryAsync_WithParenthesesInsideFieldGroup_ReferencesOnlyGroupField(string query)
+    {
+        // Arrange
+        var options = new QueryValidationOptions();
+        options.AllowedFields.Add("status");
+        var context = new QueryVisitorContext { DefaultFields = ["title"] };
+
+        // Act
+        var result = await QueryValidator.ValidateQueryAsync(query, options, context);
+
+        // Assert
+        Assert.True(result.IsValid, result.Message);
+        Assert.Equal(["status"], result.ReferencedFields);
+    }
+
     [Fact]
     public async Task RestrictedFields()
     {

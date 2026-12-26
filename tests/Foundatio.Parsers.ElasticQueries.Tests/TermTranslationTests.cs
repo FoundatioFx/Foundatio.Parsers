@@ -360,6 +360,51 @@ public class TermTranslationTests : TestWithLoggingBase
     }
 
     [Theory]
+    [InlineData("keyword:((a OR b))", "(keyword:a OR keyword:b)")]
+    [InlineData("keyword:(a OR (b OR c))", "keyword:a OR (keyword:b OR keyword:c)")]
+    [InlineData("keyword:((a OR b) AND c)", "(keyword:a OR keyword:b) AND keyword:c")]
+    [InlineData("keyword:(a OR number:(1 OR (2)) OR (d))", "keyword:a OR (number:1 OR (number:2)) OR (keyword:d)")]
+    [InlineData("keyword:(NOT (a OR b))", "NOT (keyword:a OR keyword:b)")]
+    [InlineData("text:((\"New York\" OR jo*n))", "(text:\"New York\" OR text:jo*n)")]
+    [InlineData("keyword:(@include:saved)", "(keyword:x OR keyword:y)")]
+    public async Task BuildQueryAsync_WithParenthesesInsideFieldGroup_MatchesQualifiedTerms(string query, string qualifiedQuery)
+    {
+        // Arrange
+        var parser = new ElasticQueryParser(configuration => configuration
+            .SetLoggerFactory(Log)
+            .UseMappings(_resolver)
+            .SetDefaultFields(["text", "otherText"])
+            .UseIncludes(new Dictionary<string, string> { ["saved"] = "x OR y" }));
+
+        // Act
+        var result = await parser.BuildQueryAsync(query, new ElasticQueryVisitorContext { UseScoring = true });
+        var qualified = await parser.BuildQueryAsync(qualifiedQuery, new ElasticQueryVisitorContext { UseScoring = true });
+
+        // Assert
+        using var actual = await SerializeQueryAsync(result);
+        using var expected = await SerializeQueryAsync(qualified);
+
+        Assert.Equal(expected.RootElement.GetRawText(), actual.RootElement.GetRawText());
+    }
+
+    [Theory]
+    [InlineData("keyword:((a OR b))")]
+    [InlineData("keyword:(a OR (b OR c))")]
+    public async Task ValidateQueryAsync_WithParenthesesInsideFieldGroup_DoesNotReferenceDefaultFields(string query)
+    {
+        // Arrange
+        var parser = CreateParser(["text", "otherText"]);
+        var options = new QueryValidationOptions { AllowedFields = { "keyword" } };
+
+        // Act
+        var result = await parser.ValidateQueryAsync(query, options);
+
+        // Assert
+        Assert.True(result.IsValid, result.Message);
+        Assert.Equal(["keyword"], result.ReferencedFields);
+    }
+
+    [Theory]
     [InlineData("text:value~-1")]
     [InlineData("keyword:value~-1")]
     [InlineData("text:value~3")]
