@@ -246,10 +246,24 @@ public static class QueryNodeExtensions
             node.Data[OperationTypeKey] = operationType;
     }
 
+    /// <summary>
+    /// Gets the fields an unqualified clause searches: the field of the nearest enclosing field group,
+    /// or <paramref name="rootDefaultFields"/> when no enclosing group has a field.
+    /// </summary>
+    /// <remarks>
+    /// Parentheses without a field do not start a new scope, so both terms in <c>status:((open OR closed))</c>
+    /// resolve to <c>status</c>. A field group nested in another takes over for its own clauses: in
+    /// <c>status:(open OR type:(bug))</c> the term <c>bug</c> resolves to <c>type</c>.
+    /// </remarks>
     public static string[]? GetDefaultFields(this IQueryNode node, string[]? rootDefaultFields)
     {
-        var scopedNode = GetGroupNode(node);
-        return !String.IsNullOrEmpty(scopedNode?.Field) ? [scopedNode!.Field!] : rootDefaultFields;
+        for (var scopedNode = GetGroupNode(node); scopedNode is not null; scopedNode = scopedNode.Parent?.GetGroupNode())
+        {
+            if (!String.IsNullOrEmpty(scopedNode.Field))
+                return [scopedNode.Field];
+        }
+
+        return rootDefaultFields;
     }
 
     public static GroupOperator GetOperator(this IQueryNode node, IQueryVisitorContext? context)
