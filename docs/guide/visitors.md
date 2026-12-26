@@ -373,7 +373,7 @@ Two places do observe the difference, so `null` and `false` are not strictly int
 - `DebugQueryVisitor` prints an `IsNegated` line only when the value is set, so `false` adds a line that `null` omits.
 - `CopyTo` copies the value only when it is set, so copying a `null` source over a `true` target leaves `true`, while copying a `false` source overwrites it with `false`.
 
-Neither is a semantic distinction worth relying on, and which value a non-negated node receives varies by grammar rule (see the table above) with no meaning attached. The practical rules are:
+Neither is a semantic distinction worth relying on, and which value a non-negated node receives varies by the kind of clause (see the table above) with no meaning attached. The practical rules are:
 
 - Compare against `true` (`node.IsNegated is true`); never treat it as a plain boolean and never branch on `false` versus `null`.
 - Never call `.Value` without checking `HasValue`.

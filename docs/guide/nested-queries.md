@@ -197,17 +197,7 @@ Consider a query where a segment yields nested occurrences of the same field. He
 
 #### AST Structure
 
-The PEG grammar rule for `field_exp` (line 110 of `LuceneQueryParser.peg`) matches `fieldname paren_exp`:
-
-```
-/ not:not_exp? name:fieldname node:paren_exp
-    {{
-        node.IsNegated = not.Any();
-        node.Field = name.Field;
-        node.Prefix = name.Prefix;
-        return node;
-    }}
-```
+When a field name is followed by a group, as in `field:(...)`, the parser ([`LuceneQueryReader`](https://github.com/FoundatioFx/Foundatio.Parsers/blob/main/src/Foundatio.Parsers.LuceneQueries/LuceneQueryReader.cs)) reads the group between the parentheses and then puts the field name, the prefix and the negation on that same node.
 
 This produces the following AST for `@category:(-@category:(value1) OR value2)`:
 
@@ -236,8 +226,8 @@ graph TD
 ```
 
 Key observations about this AST:
-- **GroupNode A** (`Field=@category`, `HasParens=true`, `Operator=Or`) is the outer scoped group. The PEG grammar's `paren_exp` rule sets `HasParens=true` on the `node` result, and then the `field_exp` rule sets `Field` and `Prefix` from the fieldname on that same node. The OR operator also lives on this node since the `node` grammar rule constructs a GroupNode with `Left`, `Operator`, and `Right`.
-- **GroupNode B** (`Field=@category`, `Prefix=-`, `HasParens=true`) is the inner negated field group. It was similarly produced by `paren_exp` setting `HasParens=true`, followed by `field_exp` setting `Field=@category` and `Prefix=-`. Note that the `-` operator lands in `Prefix`, not `IsNegated`, so use `IsExcluded()` to detect the negation -- see [Negation and Prefix Operators](./visitors#negation-and-prefix-operators).
+- **GroupNode A** (`Field=@category`, `HasParens=true`, `Operator=Or`) is the outer scoped group. The parser sets `HasParens=true` on the group it reads between the parentheses, and then sets `Field` and `Prefix` from the field name on that same node. The OR operator also lives on this node, since a GroupNode holds `Left`, `Operator`, and `Right`.
+- **GroupNode B** (`Field=@category`, `Prefix=-`, `HasParens=true`) is the inner negated field group. It was produced the same way: `HasParens=true` for the parentheses, then `Field=@category` and `Prefix=-` from what precedes them. Note that the `-` operator lands in `Prefix`, not `IsNegated`, so use `IsExcluded()` to detect the negation -- see [Negation and Prefix Operators](./visitors#negation-and-prefix-operators).
 - **TermNode `value1`** has `Field = null`. When visitors call `GetDefaultFields`, it walks up to GroupNode B (which has parens and a non-empty Field) and resolves to `"@category"`.
 - **TermNode `value2`** has `Field = null`. When visitors call `GetDefaultFields`, it walks up to GroupNode A (which has parens and a non-empty Field) and resolves to `"@category"`.
 
