@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Foundatio.Parsers.ElasticQueries.Extensions;
+using Foundatio.Parsers.LuceneQueries.Nodes;
 using Foundatio.Parsers.LuceneQueries.Visitors;
 
 namespace Foundatio.Parsers.ElasticQueries;
@@ -68,6 +69,21 @@ public static class NestedPathResolver
         }
 
         return nestedPaths.Count > 0 ? nestedPaths : [deepestPath];
+    }
+
+    /// <summary>
+    /// Determines whether an enclosing group already opens a nested query for <paramref name="nestedPath"/>.
+    /// A clause inside such a group must not open the same nested path again.
+    /// </summary>
+    internal static bool IsInsideNestedGroup(IQueryNode node, string nestedPath)
+    {
+        for (var parent = node.Parent; parent is not null; parent = parent.Parent)
+        {
+            if (parent is GroupNode && parent.GetNestedPath() == nestedPath)
+                return true;
+        }
+
+        return false;
     }
 
     internal static IReadOnlyList<string> GetNestedPathChain(string deepestPath, IQueryVisitorContext context)
