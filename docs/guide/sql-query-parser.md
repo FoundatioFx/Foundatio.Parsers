@@ -161,7 +161,17 @@ Advanced wildcard patterns use SQL `LIKE` with an escape character. Literal `%`,
 
 "price:>=100"
 // Generates: Price >= 100
+
+// Open end
+"price:[100 TO *]"
+// Generates: Price >= 100
+
+// Both ends open: any row where the field has a value
+"price:[* TO *]"
+// Generates: Price != null
 ```
+
+An unquoted `*` leaves that end of the range open. A quoted `"*"` is a literal value.
 
 ### Boolean Operators
 

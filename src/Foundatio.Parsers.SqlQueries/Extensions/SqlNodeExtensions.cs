@@ -426,12 +426,17 @@ public static class SqlNodeExtensions
         if (!field.IsNumber && !field.IsDateOnly && !field.IsDate && !field.IsMoney)
             context.AddValidationError("Field must be a number, money or date for term range queries.");
 
+        string? min = node is { Min: "*", IsMinQuotedTerm: false } ? null : node.Min;
+        string? max = node is { Max: "*", IsMaxQuotedTerm: false } ? null : node.Max;
+        if (min is null && max is null)
+            return new ExistsNode { Field = node.Field, IsNegated = node.IsNegated, Prefix = node.Prefix }.ToDynamicLinqString(context);
+
         var (fieldPrefix, fieldSuffix) = field.GetFieldPrefixAndSuffix();
         var (scopePrefix, argumentPrefix) = SplitFieldPrefix(field, fieldPrefix);
 
         var builder = new StringBuilder();
         bool isExcluded = node.IsExcluded();
-        bool shouldWrap = isExcluded || (node.Min != null && node.Max != null);
+        bool shouldWrap = isExcluded || (min != null && max != null);
 
         if (isExcluded)
             builder.Append("!");
@@ -439,26 +444,26 @@ public static class SqlNodeExtensions
         if (shouldWrap)
             builder.Append("(");
 
-        if (node.Min != null)
+        if (min != null)
         {
             builder.Append(scopePrefix);
             builder.Append(argumentPrefix);
             builder.Append(field.Name);
             builder.Append(node.MinInclusive is true ? " >= " : " > ");
-            AppendField(builder, field, node.Min, context);
+            AppendField(builder, field, min, context);
             builder.Append(fieldSuffix);
         }
 
-        if (node.Min != null && node.Max != null)
+        if (min != null && max != null)
             builder.Append(" AND ");
 
-        if (node.Max != null)
+        if (max != null)
         {
             builder.Append(scopePrefix);
             builder.Append(argumentPrefix);
             builder.Append(field.Name);
             builder.Append(node.MaxInclusive is true ? " <= " : " < ");
-            AppendField(builder, field, node.Max, context);
+            AppendField(builder, field, max, context);
             builder.Append(fieldSuffix);
         }
 
