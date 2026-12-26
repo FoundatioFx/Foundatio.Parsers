@@ -309,8 +309,16 @@ public class CombineQueriesVisitor : ChainableQueryVisitor
         ICollection<Query> rightClauses = isRightMerged ? right.Bool!.Should! : [right];
 
         return isRightMerged && !isLeftMerged && left.Bool is not null
-            ? [.. rightClauses, .. leftClauses]
-            : [.. leftClauses, .. rightClauses];
+            ? Concat(rightClauses, leftClauses)
+            : Concat(leftClauses, rightClauses);
+    }
+
+    private static List<Query> Concat(ICollection<Query> first, ICollection<Query> second)
+    {
+        var clauses = new List<Query>(first.Count + second.Count);
+        clauses.AddRange(first);
+        clauses.AddRange(second);
+        return clauses;
     }
 
     private static bool HasOnlyShouldClauses(Query query)
