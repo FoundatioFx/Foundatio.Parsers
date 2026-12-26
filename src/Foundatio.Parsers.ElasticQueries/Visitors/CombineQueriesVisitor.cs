@@ -291,9 +291,40 @@ public class CombineQueriesVisitor : ChainableQueryVisitor
         }
 
         if (op is GroupOperator.Or)
-            return left | right;
+            return new BoolQuery { Should = CombineShouldClauses(left, right) };
 
         return left;
+    }
+
+    /// <summary>
+    /// Creates the same clauses as the <c>|</c> operator of the client, but in a new list. The operator adds a clause to the
+    /// list of the query beside it, and that query can still belong to another node. The order is the one of the operator:
+    /// a bool query it can't merge, such as an excluded clause, goes after the clauses on its right.
+    /// </summary>
+    private static List<Query> CombineShouldClauses(Query left, Query right)
+    {
+        bool isLeftMerged = HasOnlyShouldClauses(left);
+        bool isRightMerged = HasOnlyShouldClauses(right);
+        ICollection<Query> leftClauses = isLeftMerged ? left.Bool!.Should! : [left];
+        ICollection<Query> rightClauses = isRightMerged ? right.Bool!.Should! : [right];
+
+        return isRightMerged && !isLeftMerged && left.Bool is not null
+            ? [.. rightClauses, .. leftClauses]
+            : [.. leftClauses, .. rightClauses];
+    }
+
+    private static bool HasOnlyShouldClauses(Query query)
+    {
+        return query.Bool is
+        {
+            Should.Count: > 0,
+            Must: null or { Count: 0 },
+            Filter: null or { Count: 0 },
+            MustNot: null or { Count: 0 },
+            MinimumShouldMatch: null,
+            Boost: null,
+            QueryName: null or ""
+        };
     }
 
     private static void AddToFilterList(List<Query> filters, Query? query)
