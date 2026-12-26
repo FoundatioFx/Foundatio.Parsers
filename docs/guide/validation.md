@@ -117,6 +117,31 @@ result = await QueryValidator.ValidateQueryAsync("password:test", options);
 // result.IsValid == false
 ```
 
+### Field Names That Start With `@`
+
+A field name that starts with `@`, such as `@timestamp`, is checked against `AllowedFields` and `RestrictedFields` like any other name, in queries, sorts and aggregations:
+
+```csharp
+var options = new QueryValidationOptions();
+options.AllowedFields.Add("status");
+
+// Invalid - @timestamp is not in the whitelist
+var result = await QueryValidator.ValidateQueryAsync("@timestamp:[now-1d TO now]", options);
+// result.IsValid == false
+
+// Valid
+options.AllowedFields.Add("@timestamp");
+result = await QueryValidator.ValidateQueryAsync("@timestamp:[now-1d TO now]", options);
+// result.IsValid == true
+```
+
+Two forms are read by the library itself and are not field names:
+
+- `@include:name`, when the visitor context has an include resolver. Without one, `@include` is a field name like any other.
+- A `@name:value` term in an aggregation expression, such as `@missing:none` in `terms:(status @missing:none)`. It modifies the aggregation it is written in.
+
+A name that a [custom visitor](./custom-visitors) handles, such as `@custom:(filter)`, is checked too. When `AllowedFields` is set, add the name to it.
+
 ### Field Aliases and Validation
 
 When using field aliases, validation uses the alias names (not resolved names):

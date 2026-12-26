@@ -85,6 +85,156 @@ public class QueryValidatorTests : TestWithLoggingBase
         Assert.False(info.IsValid);
     }
 
+    [Theory]
+    [InlineData(QueryTypes.Query, "@secret:value")]
+    [InlineData(QueryTypes.Query, "@secret:val*")]
+    [InlineData(QueryTypes.Query, "-@secret:value")]
+    [InlineData(QueryTypes.Query, "@secret:[1 TO 5]")]
+    [InlineData(QueryTypes.Query, "@secret:{1 TO 5}")]
+    [InlineData(QueryTypes.Query, "@secret:>5")]
+    [InlineData(QueryTypes.Query, "_exists_:@secret")]
+    [InlineData(QueryTypes.Query, "_missing_:@secret")]
+    [InlineData(QueryTypes.Query, "@secret:(allowedfield:value)")]
+    [InlineData(QueryTypes.Query, "@secret:((one two))")]
+    [InlineData(QueryTypes.Query, "@secret:(one two)")]
+    [InlineData(QueryTypes.Query, "@secret:([1 TO 5])")]
+    [InlineData(QueryTypes.Query, "allowedfield:(one @secret:two)")]
+    [InlineData(QueryTypes.Sort, "@secret")]
+    [InlineData(QueryTypes.Sort, "-@secret")]
+    [InlineData(QueryTypes.Sort, "allowedfield -@secret")]
+    [InlineData(QueryTypes.Aggregation, "max:@secret")]
+    [InlineData(QueryTypes.Aggregation, "terms:(@secret)")]
+    [InlineData(QueryTypes.Aggregation, "terms:(@secret @missing:none @min:2)")]
+    [InlineData(QueryTypes.Aggregation, "terms:(allowedfield max:@secret)")]
+    public async Task ValidateAsync_WithAtSignFieldName_AppliesAllowedAndRestrictedFields(string queryType, string expression)
+    {
+        // Arrange
+        var allowedOptions = new QueryValidationOptions { AllowedFields = { "allowedfield" } };
+        var restrictedOptions = new QueryValidationOptions { RestrictedFields = { "@secret" } };
+
+        // Act
+        var allowedResult = await ValidateAsync(queryType, expression, allowedOptions);
+        var restrictedResult = await ValidateAsync(queryType, expression, restrictedOptions);
+
+        // Assert
+        Assert.Equal("Query uses field(s) (@secret) that are not allowed to be used.", Assert.Single(allowedResult.ValidationErrors).Message);
+        Assert.Equal("Query uses field(s) (@secret) that are restricted from use.", Assert.Single(restrictedResult.ValidationErrors).Message);
+        Assert.Contains("@secret", allowedResult.ReferencedFields);
+    }
+
+    [Fact]
+    public async Task ValidateQueryAsync_WithAliasOfAtSignFieldName_AppliesAllowedAndRestrictedFields()
+    {
+        // Arrange
+        var allowedOptions = new QueryValidationOptions { AllowedFields = { "allowedfield" } };
+        var restrictedOptions = new QueryValidationOptions { RestrictedFields = { "created" } };
+        var aliasMap = new FieldMap { { "created", "@timestamp" } };
+
+        // Act
+        var allowedResult = await QueryValidator.ValidateQueryAsync("created:value", allowedOptions,
+            new QueryVisitorContext().SetFieldResolver(aliasMap.ToHierarchicalFieldResolver()));
+        var restrictedResult = await QueryValidator.ValidateQueryAsync("created:value", restrictedOptions,
+            new QueryVisitorContext().SetFieldResolver(aliasMap.ToHierarchicalFieldResolver()));
+
+        // Assert
+        Assert.Equal("Query uses field(s) (created) that are not allowed to be used.", Assert.Single(allowedResult.ValidationErrors).Message);
+        Assert.Equal("Query uses field(s) (created) that are restricted from use.", Assert.Single(restrictedResult.ValidationErrors).Message);
+    }
+
+    [Theory]
+    [InlineData(QueryTypes.Query, "@timestamp:[now-1d TO now] allowedfield:value")]
+    [InlineData(QueryTypes.Sort, "-@timestamp allowedfield")]
+    [InlineData(QueryTypes.Aggregation, "date:@timestamp terms:allowedfield")]
+    public async Task ValidateAsync_WithAtSignFieldNameInAllowedFields_IsValid(string queryType, string expression)
+    {
+        // Arrange
+        var options = new QueryValidationOptions { AllowedFields = { "allowedfield", "@timestamp" } };
+
+        // Act
+        var result = await ValidateAsync(queryType, expression, options);
+
+        // Assert
+        Assert.True(result.IsValid, result.Message);
+    }
+
+    [Theory]
+    [InlineData("terms:(allowedfield @include:one @exclude:two @missing:none @min:2)")]
+    [InlineData("tophits:(allowedfield @include:one @exclude:two)")]
+    [InlineData("date:(allowedfield @missing:\"0001-01-01\" @offset:1h)")]
+    public async Task ValidateAggregationsAsync_WithModifiersAndAllowedFields_IsValid(string aggregations)
+    {
+        // Arrange
+        var options = new QueryValidationOptions { AllowedFields = { "allowedfield" } };
+
+        // Act
+        var result = await QueryValidator.ValidateAggregationsAsync(aggregations, options);
+
+        // Assert
+        Assert.True(result.IsValid, result.Message);
+        Assert.Equal(["allowedfield"], result.ReferencedFields);
+    }
+
+    [Theory]
+    [InlineData(QueryTypes.Query)]
+    [InlineData(QueryTypes.Sort)]
+    public async Task ValidateAsync_WithIncludeNameAndNoIncludeResolver_ChecksNameAsField(string queryType)
+    {
+        // Arrange
+        var options = new QueryValidationOptions { AllowedFields = { "allowedfield" } };
+
+        // Act
+        var result = await ValidateAsync(queryType, "@include:saved", options);
+
+        // Assert
+        Assert.Equal("Query uses field(s) (@include) that are not allowed to be used.", Assert.Single(result.ValidationErrors).Message);
+    }
+
+    [Theory]
+    [InlineData("allowedfield:value", true)]
+    [InlineData("@secret:value", false)]
+    public async Task ValidateQueryAsync_WithIncludeAndAllowedFields_ChecksIncludedFields(string includedQuery, bool expectedValid)
+    {
+        // Arrange
+        var options = new QueryValidationOptions { AllowedFields = { "allowedfield" } };
+        var context = new QueryVisitorContext();
+        context.SetIncludeResolver(_ => Task.FromResult<string?>(includedQuery));
+
+        // Act
+        var result = await QueryValidator.ValidateQueryAsync("@include:saved", options, context);
+
+        // Assert
+        Assert.Equal(expectedValid, result.IsValid);
+        Assert.DoesNotContain("@include", result.ReferencedFields);
+    }
+
+    [Fact]
+    public async Task RunAsync_WithIncludeResolverAndUnexpandedInclude_DoesNotCheckIncludeNameAsField()
+    {
+        // Arrange
+        var options = new QueryValidationOptions { AllowedFields = { "allowedfield" } };
+        var context = new QueryVisitorContext();
+        context.SetIncludeResolver(_ => Task.FromResult<string?>("allowedfield:value"));
+        var node = await new LuceneQueryParser().ParseAsync("allowedfield:value @include:saved");
+        Assert.NotNull(node);
+
+        // Act
+        var result = await ValidationVisitor.RunAsync(node, options, context);
+
+        // Assert
+        Assert.True(result.IsValid, result.Message);
+        Assert.Equal(["allowedfield"], result.ReferencedFields);
+    }
+
+    private static Task<QueryValidationResult> ValidateAsync(string queryType, string expression, QueryValidationOptions options)
+    {
+        return queryType switch
+        {
+            QueryTypes.Sort => QueryValidator.ValidateSortAsync(expression, options),
+            QueryTypes.Aggregation => QueryValidator.ValidateAggregationsAsync(expression, options),
+            _ => QueryValidator.ValidateQueryAsync(expression, options)
+        };
+    }
+
     [Fact]
     public async Task AllowLeadingWildcards()
     {
