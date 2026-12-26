@@ -16,6 +16,8 @@ internal sealed class SqlSyntaxValidationVisitor : ChainableQueryVisitor
             context.AddValidationError("Boost is not supported by SQL queries.");
         if (node.Proximity is not null)
             context.AddValidationError("Proximity is not supported by SQL queries.");
+        if (!String.IsNullOrEmpty(node.Field) && node.GetQuery() is null)
+            context.AddValidationError($"Field groups are not supported by SQL queries: {node.Field}.");
 
         await base.VisitAsync(node, context).AnyContext();
     }

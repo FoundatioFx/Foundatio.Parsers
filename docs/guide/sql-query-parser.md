@@ -179,6 +179,8 @@ Advanced wildcard patterns use SQL `LIKE` with an escape character. Literal `%`,
 // Generates: NOT (Status == "deleted")
 ```
 
+Field groups such as `status:(active OR pending)` are not supported. SQL validation rejects them: `ValidateAsync` returns the error and `ToDynamicLinqAsync` throws a `ValidationException`. Repeat the field on each term instead: `status:active OR status:pending`.
+
 ### Existence Queries
 
 ```csharp

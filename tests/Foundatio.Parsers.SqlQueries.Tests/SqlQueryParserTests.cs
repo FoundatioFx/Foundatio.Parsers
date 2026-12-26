@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Foundatio.Parsers.LuceneQueries.Extensions;
 using Foundatio.Parsers.LuceneQueries.Nodes;
 using Foundatio.Parsers.LuceneQueries.Visitors;
+using Foundatio.Parsers.SqlQueries.Extensions;
 using Foundatio.Parsers.SqlQueries.Visitors;
 using Foundatio.Xunit;
 using Microsoft.EntityFrameworkCore;
@@ -174,6 +175,94 @@ public class SqlQueryParserTests : TestWithLoggingBase
         string result = await parser.ToDynamicLinqAsync(query, context);
 
         Assert.Equal("""!(DataValues.Any(DataDefinitionId = 1 AND StringValue = "age"))""", result);
+    }
+
+    [Theory]
+    [InlineData("FullName:(john OR jane)", false)]
+    [InlineData("FullName:(john OR jane)", true)]
+    [InlineData("FullName:(john jane)", true)]
+    [InlineData("-FullName:(john OR jane)", true)]
+    [InlineData("FullName:(john OR (jane AND smith))", true)]
+    [InlineData("FullName:(john OR Title:jane)", true)]
+    [InlineData("Salary:(1 OR 2)", true)]
+    [InlineData("Salary:(>1 AND <5)", true)]
+    [InlineData("CurrentCompany.Name:(acme OR initech)", true)]
+    [InlineData("Companies.Name:(acme OR initech)", true)]
+    [InlineData("Title:developer AND FullName:(john OR jane)", true)]
+    public async Task ToDynamicLinqAsync_WithFieldGroup_ThrowsValidationException(string query, bool useDefaultFields)
+    {
+        // Arrange
+        using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>()
+            .UseSqlServer()
+            .Options);
+        var parser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log));
+        if (useDefaultFields)
+            parser.Configuration.SetDefaultFields(["Title"]);
+
+        // Act
+        var result = await parser.ValidateAsync(query, parser.GetContext(db.Employees.EntityType));
+        var error = await Assert.ThrowsAsync<ValidationException>(() =>
+            parser.ToDynamicLinqAsync(query, parser.GetContext(db.Employees.EntityType)));
+
+        // Assert
+        Assert.False(result.IsValid);
+        Assert.Contains("Field groups are not supported by SQL queries", result.Message);
+        Assert.Contains("Field groups are not supported by SQL queries", error.Message);
+    }
+
+    [Theory]
+    [InlineData("FullName:(john OR jane)", "FullName != null")]
+    [InlineData("Title:developer AND (Salary:1 OR FullName:(john jane))", "Title = \"developer\" AND (Salary = 1 OR FullName != null)")]
+    public async Task ToDynamicLinqAsync_WithFieldGroupAndVisitorQuery_UsesVisitorQuery(string query, string expected)
+    {
+        // Arrange
+        using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>()
+            .UseSqlServer()
+            .Options);
+        var parser = new SqlQueryParser(configuration => configuration
+            .SetLoggerFactory(Log)
+            .SetDefaultFields(["Title"])
+            .AddQueryVisitor(new FieldGroupOverrideVisitor()));
+
+        // Act
+        var result = await parser.ValidateAsync(query, parser.GetContext(db.Employees.EntityType));
+        string predicate = await parser.ToDynamicLinqAsync(query, parser.GetContext(db.Employees.EntityType));
+
+        // Assert
+        Assert.True(result.IsValid, result.Message);
+        Assert.Equal(expected, predicate);
+    }
+
+    private sealed class FieldGroupOverrideVisitor : ChainableQueryVisitor
+    {
+        public override Task VisitAsync(GroupNode node, IQueryVisitorContext context)
+        {
+            if (String.IsNullOrEmpty(node.Field))
+                return base.VisitAsync(node, context);
+
+            node.SetQuery($"{node.Field} != null");
+            return Task.CompletedTask;
+        }
+    }
+
+    [Theory]
+    [InlineData("(FullName:john OR Title:jane) AND Salary:1", "(FullName = \"john\" OR Title = \"jane\") AND Salary = 1")]
+    [InlineData("-(FullName:john OR Title:jane)", "NOT (FullName = \"john\" OR Title = \"jane\")")]
+    public async Task ToDynamicLinqAsync_WithGroupWithoutField_TranslatesGroup(string query, string expected)
+    {
+        // Arrange
+        using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>()
+            .UseSqlServer()
+            .Options);
+        var parser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log));
+
+        // Act
+        var result = await parser.ValidateAsync(query, parser.GetContext(db.Employees.EntityType));
+        string predicate = await parser.ToDynamicLinqAsync(query, parser.GetContext(db.Employees.EntityType));
+
+        // Assert
+        Assert.True(result.IsValid, result.Message);
+        Assert.Equal(expected, predicate);
     }
 
     [Theory]
