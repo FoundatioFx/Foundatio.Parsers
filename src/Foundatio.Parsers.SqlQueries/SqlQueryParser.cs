@@ -103,11 +103,13 @@ public class SqlQueryParser : LuceneQueryParser
         // make copy of fields list to avoid modifying the cached list
         fields = fields.ToList();
 
-        var validationOptions = new QueryValidationOptions();
-        foreach (string field in fields.Where(f => !f.IsNavigation && f.FullName is not null).Select(f => f.FullName!))
-            validationOptions.AllowedFields.Add(field);
+        var validationOptions = CopyValidationOptions(Configuration.ValidationOptions);
+        if (validationOptions.AllowedFields.Count == 0)
+        {
+            foreach (string field in fields.Where(f => !f.IsNavigation && f.FullName is not null).Select(f => f.FullName!))
+                validationOptions.AllowedFields.Add(field);
+        }
 
-        Configuration.SetValidationOptions(validationOptions);
         return new SqlQueryVisitorContext
         {
             Fields = fields,
@@ -235,6 +237,31 @@ public class SqlQueryParser : LuceneQueryParser
             sqlContext.DateOnlyParser = Configuration.DateOnlyParser;
             sqlContext.DefaultSearchOperator = Configuration.DefaultFieldsSearchOperator;
             sqlContext.FullTextFields = Configuration.FullTextFields ?? [];
+        }
+    }
+
+    private static QueryValidationOptions CopyValidationOptions(QueryValidationOptions? options)
+    {
+        var copy = new QueryValidationOptions();
+        if (options is null)
+            return copy;
+
+        copy.ShouldThrow = options.ShouldThrow;
+        copy.AllowLeadingWildcards = options.AllowLeadingWildcards;
+        copy.AllowUnresolvedFields = options.AllowUnresolvedFields;
+        copy.AllowUnresolvedIncludes = options.AllowUnresolvedIncludes;
+        copy.AllowedMaxNodeDepth = options.AllowedMaxNodeDepth;
+        AddAll(copy.AllowedFields, options.AllowedFields);
+        AddAll(copy.RestrictedFields, options.RestrictedFields);
+        AddAll(copy.AllowedOperations, options.AllowedOperations);
+        AddAll(copy.RestrictedOperations, options.RestrictedOperations);
+
+        return copy;
+
+        static void AddAll(ICollection<string> target, ICollection<string> source)
+        {
+            foreach (string value in source)
+                target.Add(value);
         }
     }
 }

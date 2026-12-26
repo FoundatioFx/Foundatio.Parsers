@@ -35,6 +35,15 @@ public class SqlQueryParserConfiguration
     public EntityTypeNavigationFilter EntityTypeNavigationFilter { get; private set; } = static _ => true;
     public EntityTypeSkipNavigationFilter EntityTypeSkipNavigationFilter { get; private set; } = static _ => true;
     public IncludeResolver? IncludeResolver { get; private set; }
+    /// <summary>
+    /// The validation options for every query this parser handles, or null when none were set.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="SqlQueryParser.GetContext"/> gives each context its own copy and never changes these options.
+    /// When <see cref="QueryValidationOptions.AllowedFields"/> is empty here, the copy allows the fields of the
+    /// context's entity type. When it names fields, they are the complete list a query may use, aliases included.
+    /// A context created without validation options uses this instance as it is.
+    /// </remarks>
     public QueryValidationOptions? ValidationOptions { get; private set; }
     public ChainedQueryVisitor SortVisitor { get; } = new();
     public ChainedQueryVisitor QueryVisitor { get; } = new();
@@ -136,6 +145,10 @@ public class SqlQueryParserConfiguration
         return UseIncludes(name => includes.ContainsKey(name) ? includes[name] : null, shouldSkipInclude, includeName, priority);
     }
 
+    /// <summary>
+    /// Sets the validation options for every query this parser handles. See <see cref="ValidationOptions"/> for
+    /// how <see cref="SqlQueryParser.GetContext"/> combines them with the fields of an entity type.
+    /// </summary>
     public SqlQueryParserConfiguration SetValidationOptions(QueryValidationOptions options)
     {
         ValidationOptions = options;
