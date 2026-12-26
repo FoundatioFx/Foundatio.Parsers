@@ -1557,26 +1557,40 @@ public class ElasticMappingResolverUnitTests : TestWithLoggingBase, IDisposable
     public async Task GetMapping_WithSynchronousLoaderDuringAwaitedLoad_SharesOneFetch()
     {
         // Arrange
+        using var fetchStarted = new ManualResetEventSlim();
         using var releaseFetch = new ManualResetEventSlim();
         int fetchCount = 0;
         using var resolver = ElasticMappingResolver.Create(() =>
         {
             Interlocked.Increment(ref fetchCount);
-            releaseFetch.Wait(TimeSpan.FromSeconds(5), TestCancellationToken);
+            fetchStarted.Set();
+            releaseFetch.Wait(TimeSpan.FromSeconds(30), TestCancellationToken);
             return CreateTextOnlyMapping("title");
         }, _inferrer, logger: _logger);
+        var callers = new Thread?[4];
 
         // Act
         var asyncLookup = resolver.GetMappingAsync("title", cancellationToken: TestCancellationToken).AsTask();
-        var syncLookups = Enumerable.Range(0, 4).Select(_ => Task.Factory.StartNew(() => resolver.GetMapping("title"),
-            TestCancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToArray();
-        await Task.Delay(50, TestCancellationToken);
-        bool completedBeforeFetch = asyncLookup.IsCompleted || syncLookups.Any(l => l.IsCompleted);
+        bool started = fetchStarted.Wait(TimeSpan.FromSeconds(10), TestCancellationToken);
+        var syncLookups = Enumerable.Range(0, callers.Length).Select(i => Task.Factory.StartNew(() =>
+        {
+            callers[i] = Thread.CurrentThread;
+            return resolver.GetMapping("title");
+        }, TestCancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToArray();
+
+        // The loader cannot see who joins its load, but a caller that joined is blocked until the load finishes.
+        bool allBlocked = SpinWait.SpinUntil(() => callers.All(caller =>
+            caller?.ThreadState.HasFlag(System.Threading.ThreadState.WaitSleepJoin) is true), TimeSpan.FromSeconds(10));
+        int fetchesWhileBlocked = Volatile.Read(ref fetchCount);
+        bool asyncCompletedBeforeFetch = asyncLookup.IsCompleted;
         releaseFetch.Set();
         var mappings = await Task.WhenAll(syncLookups);
 
         // Assert
-        Assert.False(completedBeforeFetch);
+        Assert.True(started);
+        Assert.True(allBlocked);
+        Assert.False(asyncCompletedBeforeFetch);
+        Assert.Equal(1, fetchesWhileBlocked);
         Assert.All(mappings, mapping => Assert.True(mapping?.Found));
         Assert.True((await asyncLookup)?.Found);
         Assert.Equal(1, fetchCount);
