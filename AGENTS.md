@@ -30,6 +30,9 @@ dotnet test Foundatio.Parsers.slnx
 
 # Format code
 dotnet format Foundatio.Parsers.slnx
+
+# Run benchmarks
+dotnet run -c Release --project benchmarks/Foundatio.Parsers.Benchmarks -- --filter '*'
 ```
 
 **Note**: When building within a workspace, use `Foundatio.All.slnx` instead to include all Foundatio projects in the build and test cycle.
@@ -52,6 +55,8 @@ tests
 ├── Foundatio.Parsers.LuceneQueries.Tests   # Lucene parser unit tests
 ├── Foundatio.Parsers.ElasticQueries.Tests  # Elasticsearch integration tests
 └── Foundatio.Parsers.SqlQueries.Tests      # SQL parser tests
+benchmarks
+└── Foundatio.Parsers.Benchmarks      # Performance benchmarks
 docs                                  # Query and aggregation syntax documentation
 ```
 
