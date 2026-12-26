@@ -30,7 +30,7 @@ internal sealed class SqlSyntaxValidationVisitor : ChainableQueryVisitor
                 : "Fuzzy matching is not supported by SQL queries.");
         if (node.Boost is not null)
             context.AddValidationError("Boost is not supported by SQL queries.");
-        if (String.IsNullOrEmpty(node.Field) && context.DefaultFields is not { Length: > 0 } && node.GetQuery() is null)
+        if (String.IsNullOrEmpty(node.Field) && context.DefaultFields is not { Length: > 0 } && !HasQueryOverride(node))
             context.AddValidationError("Field or DefaultFields is required for term queries.");
 
         var wildcardKind = SqlWildcardPattern.GetKind(node);
@@ -53,8 +53,19 @@ internal sealed class SqlSyntaxValidationVisitor : ChainableQueryVisitor
             context.AddValidationError("Boost is not supported by SQL queries.");
         if (node.Proximity is not null)
             context.AddValidationError("Proximity is not supported by SQL queries.");
-        if (String.IsNullOrEmpty(node.Field) && node.GetQuery() is null)
+        if (String.IsNullOrEmpty(node.Field) && !HasQueryOverride(node))
             context.AddValidationError("Field is required for term range queries.");
+    }
+
+    private static bool HasQueryOverride(IQueryNode node)
+    {
+        for (IQueryNode? current = node; current is not null; current = current.Parent)
+        {
+            if (current.GetQuery() is not null)
+                return true;
+        }
+
+        return false;
     }
 
     private static void ValidateField(string fieldName, SqlWildcardKind wildcardKind, ISqlQueryVisitorContext context)

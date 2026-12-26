@@ -215,6 +215,40 @@ public class SqlQueryParserTests : TestWithLoggingBase
     }
 
     [Theory]
+    [InlineData("FullName:(john OR jane)")]
+    [InlineData("FullName:(john OR [1 TO 5]) Salary:1")]
+    public async Task ToDynamicLinqAsync_WithFieldlessClauseInGroupWithVisitorQuery_UsesVisitorQuery(string query)
+    {
+        // Arrange
+        using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>()
+            .UseSqlServer()
+            .Options);
+        var parser = new SqlQueryParser(configuration => configuration
+            .SetLoggerFactory(Log)
+            .AddQueryVisitor(new FieldGroupQueryVisitor()));
+
+        // Act
+        var result = await parser.ValidateAsync(query, parser.GetContext(db.Employees.EntityType));
+        string predicate = await parser.ToDynamicLinqAsync(query, parser.GetContext(db.Employees.EntityType));
+
+        // Assert
+        Assert.True(result.IsValid, result.Message);
+        Assert.StartsWith("FullName != null", predicate);
+    }
+
+    private sealed class FieldGroupQueryVisitor : ChainableQueryVisitor
+    {
+        public override Task VisitAsync(GroupNode node, IQueryVisitorContext context)
+        {
+            if (String.IsNullOrEmpty(node.Field))
+                return base.VisitAsync(node, context);
+
+            node.SetQuery($"{node.Field} != null");
+            return Task.CompletedTask;
+        }
+    }
+
+    [Theory]
     [InlineData("john")]
     [InlineData("+john")]
     [InlineData("-john")]
