@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Elastic.Clients.Elasticsearch;
 using Elastic.Clients.Elasticsearch.Mapping;
 using Elastic.Clients.Elasticsearch.QueryDsl;
+using Elastic.Transport;
 using Foundatio.Parsers.ElasticQueries.Extensions;
 using Foundatio.Parsers.ElasticQueries.Visitors;
 using Foundatio.Parsers.LuceneQueries.Extensions;
@@ -1510,6 +1511,184 @@ public class ElasticMappingResolverUnitTests : TestWithLoggingBase, IDisposable
         // Assert
         Assert.True(mapping?.Found);
         Assert.Equal(callerThread, loaderThread);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetMappingAsync_WithSynchronousLoader_LoadsOnDedicatedThreadWithoutBlockingCaller(bool reload)
+    {
+        // Arrange
+        using var releaseFetch = new ManualResetEventSlim(initialState: reload);
+        var serverMapping = CreateTextOnlyMapping("title");
+        bool? usedThreadPool = null;
+        int fetchCount = 0;
+        using var resolver = ElasticMappingResolver.Create(() =>
+        {
+            fetchCount++;
+            usedThreadPool = Thread.CurrentThread.IsThreadPoolThread;
+            releaseFetch.Wait(TimeSpan.FromSeconds(5), TestCancellationToken);
+            return serverMapping;
+        }, _inferrer, logger: _logger);
+        if (reload)
+        {
+            Assert.True(resolver.GetMapping("title")?.Found);
+            releaseFetch.Reset();
+            serverMapping = CreateTextOnlyMapping("dynamic");
+            fetchCount = 0;
+        }
+
+        // Act
+        var lookup = resolver.GetMappingAsync("dynamic", cancellationToken: TestCancellationToken).AsTask();
+        bool blockedCaller = lookup.IsCompleted;
+        if (!reload)
+            serverMapping = CreateTextOnlyMapping("dynamic");
+        releaseFetch.Set();
+        var mapping = await lookup;
+
+        // Assert
+        Assert.False(blockedCaller);
+        Assert.True(mapping?.Found);
+        Assert.False(usedThreadPool);
+        Assert.Equal(1, fetchCount);
+    }
+
+    [Fact]
+    public async Task GetMapping_WithSynchronousLoaderDuringAwaitedLoad_SharesOneFetch()
+    {
+        // Arrange
+        using var fetchStarted = new ManualResetEventSlim();
+        using var releaseFetch = new ManualResetEventSlim();
+        int fetchCount = 0;
+        using var resolver = ElasticMappingResolver.Create(() =>
+        {
+            Interlocked.Increment(ref fetchCount);
+            fetchStarted.Set();
+            releaseFetch.Wait(TimeSpan.FromSeconds(30), TestCancellationToken);
+            return CreateTextOnlyMapping("title");
+        }, _inferrer, logger: _logger);
+        var callers = new Thread?[4];
+
+        // Act
+        var asyncLookup = resolver.GetMappingAsync("title", cancellationToken: TestCancellationToken).AsTask();
+        bool started = fetchStarted.Wait(TimeSpan.FromSeconds(10), TestCancellationToken);
+        var syncLookups = Enumerable.Range(0, callers.Length).Select(i => Task.Factory.StartNew(() =>
+        {
+            callers[i] = Thread.CurrentThread;
+            return resolver.GetMapping("title");
+        }, TestCancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToArray();
+
+        // The loader cannot see who joins its load, but a caller that joined is blocked until the load finishes.
+        bool allBlocked = SpinWait.SpinUntil(() => callers.All(caller =>
+            caller?.ThreadState.HasFlag(System.Threading.ThreadState.WaitSleepJoin) is true), TimeSpan.FromSeconds(10));
+        int fetchesWhileBlocked = Volatile.Read(ref fetchCount);
+        bool asyncCompletedBeforeFetch = asyncLookup.IsCompleted;
+        releaseFetch.Set();
+        var mappings = await Task.WhenAll(syncLookups);
+
+        // Assert
+        Assert.True(started);
+        Assert.True(allBlocked);
+        Assert.False(asyncCompletedBeforeFetch);
+        Assert.Equal(1, fetchesWhileBlocked);
+        Assert.All(mappings, mapping => Assert.True(mapping?.Found));
+        Assert.True((await asyncLookup)?.Found);
+        Assert.Equal(1, fetchCount);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task GetMapping_WithClientFactory_SendsRequestOnCallingThreadOrDedicatedThread(bool codeMapping, bool indexName)
+    {
+        // Arrange
+        int requestThread = 0;
+        bool usedThreadPool = false;
+        var invoker = new InMemoryRequestInvoker("""{"documents":{"mappings":{"properties":{"title":{"type":"text"}}}}}"""u8.ToArray(),
+            headers: new Dictionary<string, IEnumerable<string>> { ["x-elastic-product"] = ["Elasticsearch"] });
+        using var settings = new ElasticsearchClientSettings(new SingleNodePool(new Uri("http://localhost:9200")), invoker)
+            .DefaultIndex("documents")
+            .OnRequestCompleted(_ =>
+            {
+                requestThread = Environment.CurrentManagedThreadId;
+                usedThreadPool = Thread.CurrentThread.IsThreadPoolThread;
+            });
+        var client = new ElasticsearchClient(settings);
+        using var resolver = (codeMapping, indexName) switch
+        {
+            (false, false) => ElasticMappingResolver.Create<object>(client, _logger),
+            (false, true) => ElasticMappingResolver.Create(client, "documents", _logger),
+            (true, false) => ElasticMappingResolver.Create<object>(_ => { }, client, _logger),
+            (true, true) => ElasticMappingResolver.Create<object>(_ => { }, client, "documents", _logger)
+        };
+
+        // Act
+        int callingThread = Environment.CurrentManagedThreadId;
+        var synchronous = resolver.GetMapping("title");
+        int synchronousThread = requestThread;
+        resolver.RefreshMapping();
+        var awaited = await resolver.GetMappingAsync("title", cancellationToken: TestCancellationToken);
+
+        // Assert
+        Assert.True(synchronous?.Found);
+        Assert.Equal(callingThread, synchronousThread);
+        Assert.True(awaited?.Found);
+        Assert.NotEqual(callingThread, requestThread);
+        Assert.False(usedThreadPool);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetMappingAsync_WithFailedSynchronousLoader_RetriesOnceIntervalElapses(bool throwException)
+    {
+        // Arrange
+        var timeProvider = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        int fetchCount = 0;
+        using var resolver = new ElasticMappingResolver(() =>
+        {
+            if (Interlocked.Increment(ref fetchCount) > 1)
+                return CreateTextOnlyMapping("title");
+
+            return throwException ? throw new InvalidOperationException("Elasticsearch is unavailable") : null;
+        }, _inferrer, timeProvider, _logger);
+
+        // Act
+        var failed = await resolver.GetMappingAsync("title", cancellationToken: TestCancellationToken);
+        var throttled = await resolver.GetMappingAsync("title", cancellationToken: TestCancellationToken);
+        int fetchesBeforeInterval = fetchCount;
+        timeProvider.Advance(resolver.UnmappedFieldRefreshInterval);
+        var retried = await resolver.GetMappingAsync("title", cancellationToken: TestCancellationToken);
+
+        // Assert
+        Assert.False(failed?.Found);
+        Assert.False(throttled?.Found);
+        Assert.Equal(1, fetchesBeforeInterval);
+        Assert.True(retried?.Found);
+    }
+
+    [Fact]
+    public async Task Dispose_DuringSynchronousLoaderFetch_CompletesAwaitingCallers()
+    {
+        // Arrange
+        using var releaseFetch = new ManualResetEventSlim();
+        var resolver = ElasticMappingResolver.Create(() =>
+        {
+            releaseFetch.Wait(TimeSpan.FromSeconds(5), TestCancellationToken);
+            return CreateTextOnlyMapping("title");
+        }, _inferrer, logger: _logger);
+        var lookup = resolver.GetMappingAsync("title", cancellationToken: TestCancellationToken).AsTask();
+
+        // Act
+        resolver.Dispose();
+        var completed = await Task.WhenAny(lookup, Task.Delay(TimeSpan.FromSeconds(2), TestCancellationToken));
+        releaseFetch.Set();
+
+        // Assert
+        Assert.Same(lookup, completed);
+        Assert.False((await lookup)?.Found);
     }
 
     [Fact]

@@ -43,7 +43,7 @@ internal sealed class MappingCache : IDisposable
     {
     }
 
-    public MappingCache(Func<TypeMapping?>? getServerMapping, Func<CancellationToken, Task<TypeMapping?>>? getServerMappingAsync,
+    private MappingCache(Func<TypeMapping?>? getServerMapping, Func<CancellationToken, Task<TypeMapping?>>? getServerMappingAsync,
         Func<TypeMapping?, MergedProperties?> merge, TimeProvider timeProvider, ILogger logger)
     {
         _getServerMapping = getServerMapping;
@@ -246,34 +246,38 @@ internal sealed class MappingCache : IDisposable
 
     private void StartLoad(MappingLoadOperation operation)
     {
-        if (operation.PreferAsync && _getServerMappingAsync is not null)
+        if (_getServerMapping is not null)
         {
-            // AnyContext protects continuations owned by this library, but an async loader can still capture the
-            // caller's context before it returns its Task. Isolate that boundary when a synchronous caller could
-            // otherwise block the only thread while joining this shared load.
-            if (SynchronizationContext.Current is not null || TaskScheduler.Current != TaskScheduler.Default)
-                _ = Task.Run(() => FetchAsync(operation));
+            if (operation.PreferAsync)
+                FetchOnDedicatedThread(operation);
             else
-                _ = FetchAsync(operation);
+                Fetch(operation);
             return;
         }
 
-        if (!operation.PreferAsync && _getServerMapping is not null)
-        {
-            Fetch(operation);
-            return;
-        }
-
-        if (_getServerMappingAsync is not null)
-        {
-            // A synchronous caller cannot safely block on an async callback started on its own synchronization
-            // context. Isolate only this compatibility path on the thread pool; normal async callers invoke the
-            // callback directly above.
+        // An async loader can capture the caller's context before it returns its Task. Isolate that boundary when a
+        // synchronous caller blocks on the load, or could otherwise block the only thread while joining it.
+        if (!operation.PreferAsync || SynchronizationContext.Current is not null || TaskScheduler.Current != TaskScheduler.Default)
             _ = Task.Run(() => FetchAsync(operation));
-            return;
-        }
+        else
+            _ = FetchAsync(operation);
+    }
 
-        Fetch(operation);
+    /// <summary>
+    /// Runs the synchronous loader for awaiting callers. A load that needs a thread pool thread to finish can stall
+    /// behind synchronous callers that wait for it, because they can hold every thread in the pool.
+    /// </summary>
+    private void FetchOnDedicatedThread(MappingLoadOperation operation)
+    {
+        try
+        {
+            _ = Task.Factory.StartNew(() => Fetch(operation), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+        catch (Exception ex)
+        {
+            // The thread could not start. Complete the load, or every later lookup would wait for it.
+            CompleteFailedLoad(operation, ex);
+        }
     }
 
     private void Fetch(MappingLoadOperation operation)
@@ -404,7 +408,12 @@ internal sealed class MappingCache : IDisposable
     public void Dispose()
     {
         lock (_stateLock)
+        {
             _disposed = true;
+
+            // A synchronous loader cannot be cancelled, so release the callers that await it.
+            _inFlightLoad?.SetResult(MappingRefreshResult.Superseded);
+        }
 
         _lifetimeCancellation.Cancel();
     }
