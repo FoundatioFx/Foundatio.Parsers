@@ -335,6 +335,8 @@ if (!result.IsValid)
 }
 ```
 
+`GetContext` gives each context its own copy of these options and never changes the parser's configuration, so every option you set applies to that context. If the options name no `AllowedFields`, the context allows the fields of its entity type. If they do, that list is the complete list a query may use, so add each alias from your field map to it. A context you create yourself without validation options uses the configured options as they are.
+
 ## Entity Type Filtering
 
 Control which properties and navigations are exposed:
