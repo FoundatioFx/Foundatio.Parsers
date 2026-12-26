@@ -30,6 +30,8 @@ internal sealed class SqlSyntaxValidationVisitor : ChainableQueryVisitor
                 : "Fuzzy matching is not supported by SQL queries.");
         if (node.Boost is not null)
             context.AddValidationError("Boost is not supported by SQL queries.");
+        if (String.IsNullOrEmpty(node.Field) && context.DefaultFields is not { Length: > 0 } && node.GetQuery() is null)
+            context.AddValidationError("Field or DefaultFields is required for term queries.");
 
         var wildcardKind = SqlWildcardPattern.GetKind(node);
         if (wildcardKind is SqlWildcardKind.None || context is not ISqlQueryVisitorContext sqlContext)
@@ -51,6 +53,8 @@ internal sealed class SqlSyntaxValidationVisitor : ChainableQueryVisitor
             context.AddValidationError("Boost is not supported by SQL queries.");
         if (node.Proximity is not null)
             context.AddValidationError("Proximity is not supported by SQL queries.");
+        if (String.IsNullOrEmpty(node.Field) && node.GetQuery() is null)
+            context.AddValidationError("Field is required for term range queries.");
     }
 
     private static void ValidateField(string fieldName, SqlWildcardKind wildcardKind, ISqlQueryVisitorContext context)

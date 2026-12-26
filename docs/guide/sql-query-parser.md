@@ -206,6 +206,8 @@ string sql = await parser.ToDynamicLinqAsync("laptop", context);
 // Generates: Name.Contains("laptop") OR Description.Contains("laptop")
 ```
 
+A term without a field is a validation error when no default fields are set, and a range always needs its own field. For these queries `ValidateAsync` returns the error and `ToDynamicLinqAsync` throws a `ValidationException`; it does not return an empty filter.
+
 ### Search Operators
 
 | Operator | Description | Generated SQL |
