@@ -73,6 +73,10 @@ public class IncludeVisitor : ChainableMutatingQueryVisitor
                 includeStack.Pop();
             }
 
+            // Operation types were already assigned around this include, so the expanded nodes would miss them.
+            if (node.GetOperationTypeVisitor() is { } operationTypeVisitor)
+                await operationTypeVisitor.AcceptAsync(result, context).AnyContext();
+
             if (context.QueryType is QueryTypes.Query && (node.Prefix is not null || node.IsNegated is true
                 || node.Boost is not null || node.Proximity is not null))
             {

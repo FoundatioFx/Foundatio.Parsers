@@ -379,7 +379,7 @@ using Foundatio.Parsers.ElasticQueries;
 var includes = new Dictionary<string, string> { ["active"] = "statusAlias:active" };
 var fieldAliases = new Dictionary<string, string> { ["statusAlias"] = "status" };
 var parser = new ElasticQueryParser(c => c
-    .UseIncludes(includes) // Expands includes at priority 0 (-1 for aggregations)
+    .UseIncludes(includes) // Expands includes at priority 0
     .UseFieldMap(fieldAliases) // Resolves fields at priority 10
     .AddVisitor(new CustomFilterVisitor(), priority: 15));
 ```

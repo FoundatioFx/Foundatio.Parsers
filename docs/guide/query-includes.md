@@ -89,7 +89,7 @@ context.SetIncludeResolver(resolver);
 var aggregations = await parser.BuildAggregationsAsync("date:(created @include:price-range)", context);
 ```
 
-Includes must expand before the parser assigns aggregation operation types at priority 0. `UseIncludes` therefore runs at priority -1 for aggregations when its `priority` is 0 or higher; queries and sorts use the value you pass. If you add `IncludeVisitor` yourself with `AddVisitor` or `AddAggregationVisitor`, give it a priority below 0, or the included aggregations are silently dropped.
+Included aggregations are built at any include priority below 10000, where the aggregations are combined. Keep the default priority unless you have a reason to change it: field resolution runs at 10 and validation at 30, so an include that expands later skips field aliases and limits such as `RestrictedOperations`.
 
 ## Dynamic Include Resolution
 

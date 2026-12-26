@@ -103,19 +103,11 @@ public class ElasticQueryParserConfiguration
         return AddVisitor(new GeoVisitor(resolveGeoLocation), priority);
     }
 
-    /// <summary>Expands named includes in queries, aggregations, and sorts.</summary>
-    /// <remarks>Aggregations use a priority of -1 when <paramref name="priority"/> is 0 or higher, because includes must expand before operation types are assigned.</remarks>
     public ElasticQueryParserConfiguration UseIncludes(IncludeResolver includeResolver, ShouldSkipIncludeFunc? shouldSkipInclude = null, int priority = 0)
     {
         IncludeResolver = includeResolver;
 
-        var includeVisitor = new IncludeVisitor(shouldSkipInclude);
-        QueryVisitor.AddVisitor(includeVisitor, priority);
-        // AssignOperationTypeVisitor runs at priority 0, and anything expanded after it is silently dropped.
-        AggregationVisitor.AddVisitor(includeVisitor, Math.Min(priority, -1));
-        SortVisitor.AddVisitor(includeVisitor, priority);
-
-        return this;
+        return AddVisitor(new IncludeVisitor(shouldSkipInclude), priority);
     }
 
     public ElasticQueryParserConfiguration UseOptInRuntimeFieldResolver(RuntimeFieldResolver fieldResolver)

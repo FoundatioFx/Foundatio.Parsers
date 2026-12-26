@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -627,22 +628,51 @@ public class SyntaxCompatibilityTests : TestWithLoggingBase
     }
 
     [Theory]
-    [InlineData(QueryTypes.Query, true)]
-    [InlineData(QueryTypes.Sort, true)]
-    [InlineData(QueryTypes.Aggregation, false)]
-    public async Task UseIncludes_WithDefaultPriority_ExpandsEarlierOnlyInAggregations(string queryType, bool expectedUnexpanded)
+    [InlineData(-1, "@include:saved")]
+    [InlineData(-1, "date:(created @include:saved)")]
+    [InlineData(0, "@include:saved")]
+    [InlineData(0, "@include:outer")]
+    [InlineData(0, "date:(created @include:saved)")]
+    [InlineData(0, "terms:(status @include:active date:(created @include:outer))")]
+    [InlineData(15, "@include:saved")]
+    [InlineData(15, "date:(created @include:saved)")]
+    public async Task BuildAggregationsAsync_WithDirectlyAddedIncludeVisitor_AssignsEachOperationTypeOnce(int includePriority, string expression)
     {
         // Arrange
-        var visitor = new IncludeRecordingVisitor();
-        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).AddVisitor(visitor).UseIncludes(_ => "max:price"));
-        var context = new ElasticQueryVisitorContext { QueryType = queryType };
-        context.SetIncludeResolver(_ => Task.FromResult<string?>("max:price"));
+        var operationTypeVisitor = new RecordingOperationTypeVisitor();
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log)
+            .ReplaceAggregationVisitor<AssignOperationTypeVisitor>(operationTypeVisitor, 0)
+            .AddAggregationVisitor(new IncludeVisitor(), includePriority));
+        var context = new ElasticQueryVisitorContext();
+        context.SetIncludeResolver(name => Task.FromResult<string?>(name is "outer" ? "@include:saved" : "max:price"));
 
         // Act
-        await parser.ParseAsync("@include:saved", context);
+        var aggregations = await parser.BuildAggregationsAsync(expression, context);
 
         // Assert
-        Assert.Equal(expectedUnexpanded, visitor.FoundInclude);
+        Assert.NotNull(aggregations);
+        Assert.Single(GetAggregationNames(aggregations), "max_price");
+        Assert.Contains(AggregationType.Max, context.GetValidationResult().Operations.Keys);
+        Assert.Equal(operationTypeVisitor.Terms.Distinct().Count(), operationTypeVisitor.Terms.Count);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(15)]
+    public async Task BuildAggregationsAsync_WithIncludedTermThatHasNoOperation_ReportsSingleError(int includePriority)
+    {
+        // Arrange
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseIncludes(_ => "price", priority: includePriority));
+        var context = new ElasticQueryVisitorContext();
+        context.SetIncludeResolver(_ => Task.FromResult<string?>("price"));
+
+        // Act
+        var exception = await Assert.ThrowsAsync<QueryValidationException>(() => parser.BuildAggregationsAsync("date:(created @include:saved)", context));
+
+        // Assert
+        Assert.NotNull(exception.Result);
+        Assert.Equal("Aggregations (price) must specify a field.", Assert.Single(exception.Result.ValidationErrors).Message);
     }
 
     [Theory]
@@ -849,10 +879,16 @@ public class SyntaxCompatibilityTests : TestWithLoggingBase
                 c.SetDefaultFields(defaultFields);
         });
 
-    private sealed class IncludeRecordingVisitor : ChainableQueryVisitor
-    {
-        public bool FoundInclude { get; private set; }
+    private static IEnumerable<string> GetAggregationNames(AggregationMap map) => map.Aggregations.SelectMany(child => GetAggregationNames(child).Prepend(child.Name));
 
-        public override void Visit(TermNode node, IQueryVisitorContext context) => FoundInclude |= node.Field is "@include";
+    private sealed class RecordingOperationTypeVisitor : AssignOperationTypeVisitor
+    {
+        public List<TermNode> Terms { get; } = [];
+
+        public override void Visit(TermNode node, IQueryVisitorContext context)
+        {
+            Terms.Add(node);
+            base.Visit(node, context);
+        }
     }
 }
