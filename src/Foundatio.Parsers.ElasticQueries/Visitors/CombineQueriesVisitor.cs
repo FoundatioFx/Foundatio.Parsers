@@ -280,12 +280,7 @@ public class CombineQueriesVisitor : ChainableQueryVisitor
         if (op is GroupOperator.And)
         {
             if (!useScoring)
-            {
-                var filters = new List<Query>();
-                AddToFilterList(filters, left);
-                AddToFilterList(filters, right);
-                return new BoolQuery { Filter = filters };
-            }
+                return new BoolQuery { Filter = ClauseList.Concat(GetFilterClauses(left), GetFilterClauses(right)) };
 
             return left & right;
         }
@@ -296,12 +291,17 @@ public class CombineQueriesVisitor : ChainableQueryVisitor
         return left;
     }
 
+    private static ICollection<Query> GetFilterClauses(Query query)
+    {
+        return query.IsFilterOnlyBoolQuery() ? query.Bool!.Filter! : [query];
+    }
+
     /// <summary>
     /// Creates the same clauses as the <c>|</c> operator of the client, but in a new list. The operator adds a clause to the
     /// list of the query beside it, and that query can still belong to another node. The order is the one of the operator:
     /// a bool query it can't merge, such as an excluded clause, goes after the clauses on its right.
     /// </summary>
-    private static List<Query> CombineShouldClauses(Query left, Query right)
+    private static ClauseList CombineShouldClauses(Query left, Query right)
     {
         bool isLeftMerged = HasOnlyShouldClauses(left);
         bool isRightMerged = HasOnlyShouldClauses(right);
@@ -309,16 +309,8 @@ public class CombineQueriesVisitor : ChainableQueryVisitor
         ICollection<Query> rightClauses = isRightMerged ? right.Bool!.Should! : [right];
 
         return isRightMerged && !isLeftMerged && left.Bool is not null
-            ? Concat(rightClauses, leftClauses)
-            : Concat(leftClauses, rightClauses);
-    }
-
-    private static List<Query> Concat(ICollection<Query> first, ICollection<Query> second)
-    {
-        var clauses = new List<Query>(first.Count + second.Count);
-        clauses.AddRange(first);
-        clauses.AddRange(second);
-        return clauses;
+            ? ClauseList.Concat(rightClauses, leftClauses)
+            : ClauseList.Concat(leftClauses, rightClauses);
     }
 
     private static bool HasOnlyShouldClauses(Query query)
@@ -334,22 +326,6 @@ public class CombineQueriesVisitor : ChainableQueryVisitor
             QueryName: null or ""
         };
     }
-
-    private static void AddToFilterList(List<Query> filters, Query? query)
-    {
-        if (query is null)
-            return;
-
-        if (query.IsFilterOnlyBoolQuery() && query.Bool is { Filter: { } existingFilters })
-        {
-            filters.AddRange(existingFilters);
-        }
-        else
-        {
-            filters.Add(query);
-        }
-    }
-
 
     private static Query ApplyNestedFilter(Query query, Query? filter)
     {
