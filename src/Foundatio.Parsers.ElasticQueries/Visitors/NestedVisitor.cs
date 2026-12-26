@@ -37,7 +37,15 @@ public class NestedVisitor : ChainableQueryVisitor
 
         node.SetNestedPath(nestedProperty);
         if (context.QueryType is not QueryTypes.Aggregation and not QueryTypes.Sort)
+        {
+            if (NestedPathResolver.IsInsideNestedGroup(node, nestedProperty))
+            {
+                await base.VisitAsync(node, context).AnyContext();
+                return;
+            }
+
             node.SetQuery(new NestedQuery { Path = nestedProperty, Query = new MatchAllQuery() });
+        }
 
         if (_filterResolver is not null)
         {
