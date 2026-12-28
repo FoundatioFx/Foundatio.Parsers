@@ -3,7 +3,4 @@
   <ItemGroup>
     <PackageReference Include="Pegasus" Version="4.1.0" />
   </ItemGroup>
-  <ItemGroup>
-    <PegGrammar Include="LuceneQueryParser.peg" />
-  </ItemGroup>
 </Project>

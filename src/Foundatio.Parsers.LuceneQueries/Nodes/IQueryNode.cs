@@ -57,7 +57,7 @@ public interface IFieldQueryNode : IQueryNode
     /// </summary>
     /// <remarks>
     /// Only <c>true</c> is significant. <c>null</c> and <c>false</c> render identically and every consumer tests for
-    /// <c>true</c>, so which one a non-negated node receives (it varies by grammar rule) carries no meaning. Always
+    /// <c>true</c>, so which one a non-negated node receives (it varies by the kind of clause) carries no meaning. Always
     /// compare against <c>true</c> rather than treating this as a plain boolean, and never call <c>.Value</c>
     /// without checking <c>HasValue</c> first.
     /// </remarks>
