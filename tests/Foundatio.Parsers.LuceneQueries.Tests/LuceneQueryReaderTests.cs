@@ -87,7 +87,7 @@ public class LuceneQueryReaderTests : TestWithLoggingBase
 
             // Assert
             string expected = await DescribeAsync(() => Task.FromResult<IQueryNode?>(parser.Parse(query, fileName: null)));
-            Assert.True(expected == actual, $"Query: {query}\nGrammar: {expected}\nActual: {actual}");
+            Assert.True(String.Equals(expected, actual), $"Query: {query}\nGrammar: {expected}\nActual: {actual}");
         }
     }
 
@@ -122,6 +122,7 @@ public class LuceneQueryReaderTests : TestWithLoggingBase
     [Fact]
     public Task ParseAsync_WithNullQuery_ThrowsArgumentNullException()
     {
+        // Act & Assert
         return Assert.ThrowsAsync<ArgumentNullException>(() => new LuceneQueryParser().ParseAsync(null!));
     }
 

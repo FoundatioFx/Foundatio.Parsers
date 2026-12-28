@@ -12,10 +12,10 @@ namespace Foundatio.Parsers.LuceneQueries;
 /// </summary>
 internal ref struct LuceneQueryReader
 {
-    private static readonly SearchValues<char> s_whitespace = SearchValues.Create(" \t\r\n\f");
-    private static readonly SearchValues<char> s_termEnd = SearchValues.Create(": \\\t\r\n\f{}()\"^~[]");
-    private static readonly SearchValues<char> s_rangeTermEnd = SearchValues.Create(".: \\\t\r\n\f{}()\"^~[]");
-    private static readonly SearchValues<char> s_escapable = SearchValues.Create(" +-!(){}[]^\"~*?:\\/");
+    private static readonly SearchValues<char> _whitespace = SearchValues.Create(" \t\r\n\f");
+    private static readonly SearchValues<char> _termEnd = SearchValues.Create(": \\\t\r\n\f{}()\"^~[]");
+    private static readonly SearchValues<char> _rangeTermEnd = SearchValues.Create(".: \\\t\r\n\f{}()\"^~[]");
+    private static readonly SearchValues<char> _escapable = SearchValues.Create(" +-!(){}[]^\"~*?:\\/");
 
     private readonly string _query;
     private int _position;
@@ -186,7 +186,7 @@ internal ref struct LuceneQueryReader
         {
             _position++;
             SkipWhitespace();
-            string? field = ReadText(FindTermEnd(_position, s_termEnd));
+            string? field = ReadText(FindTermEnd(_position, _termEnd));
             if (field is not null)
             {
                 return isExists
@@ -201,7 +201,7 @@ internal ref struct LuceneQueryReader
 
     private string? ReadFieldName()
     {
-        int end = FindTermEnd(_position, s_termEnd);
+        int end = FindTermEnd(_position, _termEnd);
         int colon = FindWhitespaceEnd(end);
         if (end == _position || PeekAt(colon) is not ':')
             return null;
@@ -224,7 +224,7 @@ internal ref struct LuceneQueryReader
         if (Current is '/')
             return ReadDelimited('/') is { Length: > 0 } regex ? new TermNode { Term = regex, IsRegexTerm = true } : null;
 
-        return ReadText(FindTermEnd(_position, s_termEnd)) is { } term ? new TermNode { Term = term } : null;
+        return ReadText(FindTermEnd(_position, _termEnd)) is { } term ? new TermNode { Term = term } : null;
     }
 
     private TermRangeNode? ReadRange()
@@ -284,7 +284,7 @@ internal ref struct LuceneQueryReader
     private string? ReadRangeTerm(out bool isQuoted)
     {
         isQuoted = Current is '"';
-        return isQuoted ? ReadDelimited('"') : ReadText(FindTermEnd(_position, s_rangeTermEnd));
+        return isQuoted ? ReadDelimited('"') : ReadText(FindTermEnd(_position, _rangeTermEnd));
     }
 
     /// <summary>Reads an optional proximity (<c>~2</c>) followed by an optional boost (<c>^2</c>).</summary>
@@ -295,7 +295,7 @@ internal ref struct LuceneQueryReader
         if (Current is '~')
         {
             _position++;
-            proximity = ReadText(FindTermEnd(_position, s_termEnd)) ?? String.Empty;
+            proximity = ReadText(FindTermEnd(_position, _termEnd)) ?? String.Empty;
         }
 
         if (Current is not '^')
@@ -308,7 +308,7 @@ internal ref struct LuceneQueryReader
     private string? ReadBoost()
     {
         _position++;
-        return Current is '"' ? ReadDelimited('"') : ReadText(FindTermEnd(_position, s_termEnd));
+        return Current is '"' ? ReadDelimited('"') : ReadText(FindTermEnd(_position, _termEnd));
     }
 
     private bool TryReadNot()
@@ -393,7 +393,7 @@ internal ref struct LuceneQueryReader
 
             // A single dot is part of a range value, but two dots separate the minimum and the maximum.
             char next = _query[index + 1];
-            bool isTextPair = _query[index] switch { '\\' => s_escapable.Contains(next), '.' => next is not '.', _ => false };
+            bool isTextPair = _query[index] switch { '\\' => _escapable.Contains(next), '.' => next is not '.', _ => false };
             if (!isTextPair)
                 return index;
 
@@ -403,7 +403,7 @@ internal ref struct LuceneQueryReader
 
     private readonly int FindWhitespaceEnd(int index)
     {
-        int length = _query.AsSpan(index).IndexOfAnyExcept(s_whitespace);
+        int length = _query.AsSpan(index).IndexOfAnyExcept(_whitespace);
         return length < 0 ? _query.Length : index + length;
     }
 
@@ -414,7 +414,7 @@ internal ref struct LuceneQueryReader
 
     private static bool IsWhitespace(char value)
     {
-        return s_whitespace.Contains(value);
+        return _whitespace.Contains(value);
     }
 
     private readonly char PeekAt(int index)
