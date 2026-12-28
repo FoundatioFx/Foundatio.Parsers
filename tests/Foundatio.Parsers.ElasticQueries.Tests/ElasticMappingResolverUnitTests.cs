@@ -2217,6 +2217,7 @@ public class ElasticMappingResolverUnitTests : TestWithLoggingBase, IDisposable
         {
             releaseFetch.Set();
         }
+
         await Task.WhenAll(lookups);
 
         // Assert

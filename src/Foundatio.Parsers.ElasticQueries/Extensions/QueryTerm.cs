@@ -185,6 +185,7 @@ internal readonly record struct QueryTerm
             else if (raw[i] is '*' or '?')
                 return true;
         }
+
         return false;
     }
 
@@ -219,6 +220,7 @@ internal readonly record struct QueryTerm
                 escaped.Append('\\');
             escaped.Append(value);
         }
+
         wildcard = pattern.ToString();
         expression = escaped.ToString();
         prefix = operators is 1 && lastOperator == raw.Length - 1 && raw[^1] is '*';

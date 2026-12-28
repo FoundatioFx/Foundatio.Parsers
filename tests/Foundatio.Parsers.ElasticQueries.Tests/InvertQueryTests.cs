@@ -168,14 +168,17 @@ public class SampleDataFixture : ElasticsearchFixture
         {
             records.Add(new InvertTest { Id = id.ToString(), OrganizationId = InvertTest.OrgId, Description = $"Description {i}", Status = "open", IsDeleted = false });
         }
+
         for (int i = 0; i < 1000; i++, id++)
         {
             records.Add(new InvertTest { Id = id.ToString(), OrganizationId = InvertTest.OrgId, Description = $"Deleted Description {i}", Status = "open", IsDeleted = true });
         }
+
         for (int i = 0; i < 100; i++, id++)
         {
             records.Add(new InvertTest { Id = id.ToString(), OrganizationId = InvertTest.OrgId, Description = $"Regressed Description {i}", Status = "regressed", IsDeleted = false });
         }
+
         for (int i = 0; i < 100; i++, id++)
         {
             records.Add(new InvertTest { Id = id.ToString(), OrganizationId = InvertTest.OrgId, Description = $"Ignored Description {i}", Status = "ignored", IsDeleted = false });
@@ -185,14 +188,17 @@ public class SampleDataFixture : ElasticsearchFixture
         {
             records.Add(new InvertTest { Id = id.ToString(), OrganizationId = InvertTest.AltOrgId, Description = $"Alt Description {i}", Status = "open", IsDeleted = false });
         }
+
         for (int i = 0; i < 1000; i++, id++)
         {
             records.Add(new InvertTest { Id = id.ToString(), OrganizationId = InvertTest.AltOrgId, Description = $"Deleted Alt Description {i}", Status = "open", IsDeleted = true });
         }
+
         for (int i = 0; i < 100; i++, id++)
         {
             records.Add(new InvertTest { Id = id.ToString(), OrganizationId = InvertTest.AltOrgId, Description = $"Regressed Alt Description {i}", Status = "regressed", IsDeleted = false });
         }
+
         for (int i = 0; i < 100; i++, id++)
         {
             records.Add(new InvertTest { Id = id.ToString(), OrganizationId = InvertTest.AltOrgId, Description = $"Ignored Alt Description {i}", Status = "ignored", IsDeleted = false });

@@ -59,6 +59,7 @@ public class DynamicFieldVisitor : ChainableMutatingQueryVisitor
             customFieldBuilder.Append(node.Term);
             customFieldBuilder.Append("\"");
         }
+
         customFieldBuilder.Append(")");
 
         node.SetQuery(customFieldBuilder.ToString());

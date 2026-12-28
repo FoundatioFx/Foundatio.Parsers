@@ -247,6 +247,7 @@ public static class SqlNodeExtensions
 
                         AppendField(builder, kvp.Key, tokens[i], context);
                     }
+
                     builder.Append(")");
                     builder.Append(fieldSuffix);
                 }
@@ -680,6 +681,7 @@ public static class SqlNodeExtensions
                 builder.Append('\\');
             builder.Append(character);
         }
+
         builder.Append('"');
     }
 

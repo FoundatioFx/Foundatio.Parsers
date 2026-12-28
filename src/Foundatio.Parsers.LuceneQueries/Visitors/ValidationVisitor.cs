@@ -145,6 +145,7 @@ public class ValidationVisitor : ChainableQueryVisitor
                 if (result.ReferencedFields.Any(f => !String.IsNullOrEmpty(f) && (resolvedField?.Equals(f) is true || field.Equals(f))))
                     restrictedFields.Add(field);
             }
+
             if (restrictedFields.Count > 0)
                 context.AddValidationError($"Query uses field(s) ({String.Join(",", restrictedFields)}) that are restricted from use.");
         }
@@ -160,6 +161,7 @@ public class ValidationVisitor : ChainableQueryVisitor
                 if (!options.AllowedFields.Contains(field, StringComparer.OrdinalIgnoreCase))
                     nonAllowedFields.Add(field);
             }
+
             if (nonAllowedFields.Count > 0)
                 context.AddValidationError($"Query uses field(s) ({String.Join(",", nonAllowedFields)}) that are not allowed to be used.");
         }
