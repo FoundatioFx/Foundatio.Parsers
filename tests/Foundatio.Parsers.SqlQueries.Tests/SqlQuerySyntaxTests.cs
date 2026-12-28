@@ -267,6 +267,27 @@ public class SqlQuerySyntaxTests : TestWithLoggingBase
         });
     }
 
+    [Theory]
+    [InlineData("Salary:1 OR Salary:2", true)]
+    [InlineData("Salary:1 OR Salary:2 OR Salary:3", false)]
+    public async Task ValidateAsync_WithAllowedMaxClauseCount_ChecksClauseCount(string query, bool isValid)
+    {
+        // Arrange
+        var parser = new SqlQueryParser(c => c.SetLoggerFactory(Log));
+        var context = CreateSalaryContext();
+        context.ValidationOptions = new QueryValidationOptions { AllowedMaxClauseCount = 2 };
+
+        // Act
+        var result = await parser.ValidateAsync(query, context);
+
+        // Assert
+        Assert.Equal(isValid, result.IsValid);
+        if (isValid)
+            Assert.Equal("Salary = 1 OR Salary = 2", await parser.ToDynamicLinqAsync(query, context));
+        else
+            await Assert.ThrowsAsync<ValidationException>(() => parser.ToDynamicLinqAsync(query, context));
+    }
+
     private static SqlQueryVisitorContext CreateSalaryContext() => new()
     {
         Fields = [new EntityFieldInfo { Name = "Salary", FullName = "Salary", IsNumber = true }]

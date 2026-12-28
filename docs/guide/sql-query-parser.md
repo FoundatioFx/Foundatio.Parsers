@@ -335,6 +335,8 @@ if (!result.IsValid)
 }
 ```
 
+`GetContext` gives each context its own copy of these options and never changes the parser's configuration, so every option you set applies to that context. If the options name no `AllowedFields`, the context allows the fields of its entity type. If they do, that list is the complete list a query may use, so add each alias from your field map to it. A context you create yourself without validation options uses the configured options as they are.
+
 ## Entity Type Filtering
 
 Control which properties and navigations are exposed:
@@ -487,7 +489,7 @@ catch (ParseException ex)
 
 `ToDynamicLinqAsync` accepts long clause lists. It throws an `InsufficientExecutionStackException` when groups are nested too deeply, or when a query without parentheses switches between `AND` and `OR` too many times. Parentheses that the parser already rejects throw a `ValidationException`. Dynamic LINQ and EF Core then recurse over the result themselves, and a stack overflow there ends the process. On a 1.5 MB stack this can start at about 400 clauses or 300 nested groups, and earlier on Windows, where the default is 1 MB. Simple comparisons allow longer lists than ranges, wildcards or terms without a field.
 
-Limit untrusted queries before running them. `AllowedMaxNodeDepth` in the context's `ValidationOptions` only counts parentheses, so also limit the length of the query.
+Limit untrusted queries before running them, for example by setting `AllowedMaxClauseCount` and `AllowedMaxNodeDepth` in the options you pass to `SetValidationOptions`.
 
 ### Field Not Found
 
