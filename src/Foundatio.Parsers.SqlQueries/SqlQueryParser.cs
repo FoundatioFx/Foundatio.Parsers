@@ -145,13 +145,13 @@ public class SqlQueryParser : LuceneQueryParser
     {
         entityTypeStack ??= new Stack<IEntityType>();
 
+        if (depth > settings.MaxFieldDepth)
+            return;
+
         if (depth > 0 && entityTypeStack.Contains(entityType))
             return;
 
         entityTypeStack.Push(entityType);
-
-        if (depth > settings.MaxFieldDepth)
-            return;
 
         prefix ??= "";
 
