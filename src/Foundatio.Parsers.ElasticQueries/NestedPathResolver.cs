@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Foundatio.Parsers.ElasticQueries.Extensions;
@@ -79,7 +80,7 @@ public static class NestedPathResolver
     {
         for (var parent = node.Parent; parent is not null; parent = parent.Parent)
         {
-            if (parent is GroupNode && parent.GetNestedPath() == nestedPath)
+            if (parent is GroupNode && String.Equals(parent.GetNestedPath(), nestedPath))
                 return true;
         }
 
