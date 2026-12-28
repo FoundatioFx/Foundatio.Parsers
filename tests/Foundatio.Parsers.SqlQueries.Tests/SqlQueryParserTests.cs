@@ -4,6 +4,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Linq.Dynamic.Core;
 using System.Threading.Tasks;
+using Foundatio.Parsers.LuceneQueries;
 using Foundatio.Parsers.LuceneQueries.Extensions;
 using Foundatio.Parsers.LuceneQueries.Nodes;
 using Foundatio.Parsers.LuceneQueries.Visitors;
@@ -452,6 +453,152 @@ public class SqlQueryParserTests : TestWithLoggingBase
         string result = await parser.ToDynamicLinqAsync(query, context);
 
         Assert.Equal("!(Salary > 100)", result);
+    }
+
+    [Fact]
+    public void GetContext_WithConfiguredValidationOptions_CopiesEveryOption()
+    {
+        // Arrange
+        using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>()
+            .UseSqlServer()
+            .Options);
+        var optionProperties = typeof(QueryValidationOptions).GetProperties();
+        var configured = new QueryValidationOptions();
+        foreach (var property in optionProperties)
+        {
+            switch (property.GetValue(configured))
+            {
+                case bool value:
+                    property.SetValue(configured, !value);
+                    break;
+                case int value:
+                    property.SetValue(configured, value + 7);
+                    break;
+                case ICollection<string> values:
+                    values.Add("configured-" + property.Name);
+                    break;
+                default:
+                    Assert.Fail($"This test does not know how to change {property.Name}.");
+                    break;
+            }
+        }
+
+        var parser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log).SetValidationOptions(configured));
+
+        // Act
+        var context = parser.GetContext(db.Employees.EntityType);
+
+        // Assert
+        Assert.NotNull(context.ValidationOptions);
+        Assert.NotSame(configured, context.ValidationOptions);
+        Assert.All(optionProperties, property =>
+            Assert.Equal(property.GetValue(configured), property.GetValue(context.ValidationOptions)));
+    }
+
+    [Fact]
+    public void GetContext_WithConfiguredValidationOptions_LeavesConfigurationUnchanged()
+    {
+        // Arrange
+        using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>()
+            .UseSqlServer()
+            .Options);
+        var configured = new QueryValidationOptions { AllowedMaxNodeDepth = 2 };
+        var parser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log).SetValidationOptions(configured));
+
+        // Act
+        var employeeContext = parser.GetContext(db.Employees.EntityType);
+        Assert.NotNull(employeeContext.ValidationOptions);
+        employeeContext.ValidationOptions.AllowedFields.Add("age");
+        var companyContext = parser.GetContext(db.Companies.EntityType);
+
+        // Assert
+        Assert.NotNull(companyContext.ValidationOptions);
+        Assert.Same(configured, parser.Configuration.ValidationOptions);
+        Assert.Equal(2, configured.AllowedMaxNodeDepth);
+        Assert.Empty(configured.AllowedFields);
+        Assert.Contains("FullName", employeeContext.ValidationOptions.AllowedFields);
+        Assert.DoesNotContain("FullName", companyContext.ValidationOptions.AllowedFields);
+        Assert.DoesNotContain("age", companyContext.ValidationOptions.AllowedFields);
+    }
+
+    [Fact]
+    public async Task GetContext_WithoutConfiguredValidationOptions_AllowsOnlyEntityFields()
+    {
+        // Arrange
+        using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>()
+            .UseSqlServer()
+            .Options);
+        var parser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log));
+
+        // Act
+        var context = parser.GetContext(db.Employees.EntityType);
+        var result = await parser.ValidateAsync("Unknown:1", parser.GetContext(db.Employees.EntityType));
+
+        // Assert
+        Assert.NotNull(context.ValidationOptions);
+        Assert.Contains("FullName", context.ValidationOptions.AllowedFields);
+        Assert.Contains("CurrentCompany.Name", context.ValidationOptions.AllowedFields);
+        Assert.DoesNotContain("CurrentCompany", context.ValidationOptions.AllowedFields);
+        Assert.False(result.IsValid);
+        Assert.Contains("not allowed", result.Message);
+    }
+
+    [Theory]
+    [InlineData("allowed-fields", "Title:a", "not allowed")]
+    [InlineData("leading-wildcards", "FullName:*ohn", "wildcard")]
+    [InlineData("max-node-depth", "((((FullName:a))))", "node depth")]
+    [InlineData("restricted-fields", "Salary:1", "restricted")]
+    public async Task ValidateAsync_WithConfiguredValidationOptions_AppliesThemToEntityContext(string option, string query, string expectedError)
+    {
+        // Arrange
+        using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>()
+            .UseSqlServer()
+            .Options);
+        var configured = option switch
+        {
+            "allowed-fields" => new QueryValidationOptions { AllowedFields = { "FullName" } },
+            "leading-wildcards" => new QueryValidationOptions { AllowLeadingWildcards = false },
+            "max-node-depth" => new QueryValidationOptions { AllowedMaxNodeDepth = 2 },
+            "restricted-fields" => new QueryValidationOptions { RestrictedFields = { "Salary" } },
+            _ => throw new ArgumentOutOfRangeException(nameof(option), option, null)
+        };
+        var parser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log).SetValidationOptions(configured));
+        var parserWithoutOptions = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log));
+
+        // Act
+        var result = await parser.ValidateAsync(query, parser.GetContext(db.Employees.EntityType));
+        var error = await Assert.ThrowsAsync<ValidationException>(() =>
+            parser.ToDynamicLinqAsync(query, parser.GetContext(db.Employees.EntityType)));
+        var resultWithoutOptions = await parserWithoutOptions.ValidateAsync(query, parserWithoutOptions.GetContext(db.Employees.EntityType));
+
+        // Assert
+        Assert.False(result.IsValid);
+        Assert.Contains(expectedError, result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(expectedError, error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.True(resultWithoutOptions.IsValid, resultWithoutOptions.Message);
+    }
+
+    [Fact]
+    public async Task ValidateAsync_WithContextWithoutOptions_DoesNotUseAnotherEntitysAllowedFields()
+    {
+        // Arrange
+        using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>()
+            .UseSqlServer()
+            .Options);
+        var parser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log));
+        parser.GetContext(db.Employees.EntityType);
+        parser.GetContext(db.Companies.EntityType);
+        var context = new SqlQueryVisitorContext
+        {
+            Fields = [new EntityFieldInfo { Name = "FullName", FullName = "FullName" }]
+        };
+
+        // Act
+        var result = await parser.ValidateAsync("FullName:john", context);
+
+        // Assert
+        Assert.True(result.IsValid, result.Message);
+        Assert.Null(parser.Configuration.ValidationOptions);
     }
 
     [Fact]
