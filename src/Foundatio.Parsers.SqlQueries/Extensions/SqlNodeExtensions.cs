@@ -1,9 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Text;
 using Foundatio.Parsers.LuceneQueries.Extensions;
 using Foundatio.Parsers.LuceneQueries.Nodes;
@@ -13,7 +13,19 @@ namespace Foundatio.Parsers.SqlQueries.Extensions;
 
 public static class SqlNodeExtensions
 {
+    // Dynamic LINQ and EF Core recurse over the predicate on the caller's stack, where an overflow ends the process.
+    // On a 1 MB stack that starts at about 200 levels.
+    private const int MaxDepth = 100;
+
+    // Each clause in a list adds a level. Longer lists are grouped in balanced parentheses, which adds only a few.
+    private const int MaxUngroupedDepth = 50;
+
     public static string ToDynamicLinqString(this GroupNode node, ISqlQueryVisitorContext context)
+    {
+        return ToDynamicLinqString(node, context, 0);
+    }
+
+    private static string ToDynamicLinqString(GroupNode node, ISqlQueryVisitorContext context, int depth)
     {
         // support overriding the generated query
         if (node.TryGetQuery(out string? query))
@@ -22,8 +34,8 @@ public static class SqlNodeExtensions
         if (node.Left == null && node.Right == null)
             return String.Empty;
 
-        // Nested groups recurse. Too many of them throw here instead of overflowing the stack, which can't be caught.
-        RuntimeHelpers.EnsureSufficientExecutionStack();
+        if (depth > MaxDepth)
+            throw new ValidationException($"Invalid query: Query is nested too deeply for SQL. The maximum depth is {MaxDepth}.");
 
         var defaultOperator = context.DefaultOperator;
 
@@ -67,10 +79,24 @@ public static class SqlNodeExtensions
 
         void AppendOperands(IReadOnlyList<IQueryNode> nodes, GroupOperator joinOperator)
         {
+            // Splitting three operands or fewer doesn't make the list any shallower.
+            bool isBalanced = nodes.Count > 3 && depth + nodes.Count > MaxUngroupedDepth;
             for (int i = 0; i < nodes.Count; i++)
             {
                 if (i > 0)
                     builder.Append(joinOperator == GroupOperator.Or ? " OR " : " AND ");
+
+                // Without balanced parentheses the first operands are the deepest.
+                var (opening, closing, levels) = isBalanced ? GetBalancedParens(i, nodes.Count) : (0, 0, Math.Max(1, nodes.Count - Math.Max(1, i)));
+
+                // A custom query can contain an OR, and the balanced parentheses would bind part of it to other operands.
+                if (isBalanced && nodes[i].TryGetQuery(out _))
+                {
+                    opening++;
+                    closing++;
+                }
+
+                builder.Append('(', opening);
 
                 if (nodes[i] is GroupNode groupNode)
                 {
@@ -82,7 +108,7 @@ public static class SqlNodeExtensions
                     if (requiresParens)
                         builder.Append("(");
 
-                    builder.Append(groupNode.ToDynamicLinqString(context));
+                    builder.Append(ToDynamicLinqString(groupNode, context, depth + levels));
 
                     if (requiresParens)
                         builder.Append(")");
@@ -91,6 +117,8 @@ public static class SqlNodeExtensions
                 {
                     builder.Append(nodes[i].ToDynamicLinqString(context));
                 }
+
+                builder.Append(')', closing);
             }
         }
     }
@@ -258,7 +286,9 @@ public static class SqlNodeExtensions
                 {
                     tokens.ForEach((token, i) =>
                     {
+                        var (opening, closing, _) = tokens.Count > MaxUngroupedDepth ? GetBalancedParens(i.Index, tokens.Count) : (0, 0, 0);
                         builder.Append(i.IsFirst ? "(" : " OR ");
+                        builder.Append('(', opening);
 
                         builder.Append(scopePrefix);
 
@@ -281,6 +311,7 @@ public static class SqlNodeExtensions
                         }
 
                         builder.Append(fieldSuffix);
+                        builder.Append(')', closing);
                         if (i.IsLast)
                             builder.Append(")");
                     });
@@ -289,7 +320,9 @@ public static class SqlNodeExtensions
                 {
                     tokens.ForEach((token, i) =>
                     {
+                        var (opening, closing, _) = tokens.Count > MaxUngroupedDepth ? GetBalancedParens(i.Index, tokens.Count) : (0, 0, 0);
                         builder.Append(i.IsFirst ? "(" : " OR ");
+                        builder.Append('(', opening);
                         builder.Append(scopePrefix);
 
                         if (context.FullTextFields?.Contains(kvp.Key.FullName, StringComparer.OrdinalIgnoreCase) is true)
@@ -311,6 +344,7 @@ public static class SqlNodeExtensions
                         }
 
                         builder.Append(fieldSuffix);
+                        builder.Append(')', closing);
                         if (i.IsLast)
                             builder.Append(")");
                     });
@@ -572,6 +606,37 @@ public static class SqlNodeExtensions
             if (group.Left is not null)
                 pending.Push(group.Left);
         }
+    }
+
+    /// <summary>
+    /// Gets the parentheses to put before and after an operand so that the list splits in half at every level, and how
+    /// many levels deep that puts the operand. AND and OR are associative, so this doesn't change what the predicate matches.
+    /// </summary>
+    private static (int Opening, int Closing, int Levels) GetBalancedParens(int index, int count)
+    {
+        int opening = 0;
+        int closing = 0;
+        int levels = 0;
+        int start = 0;
+        int end = count;
+        while (end - start > 1)
+        {
+            // The list as a whole needs no parentheses.
+            if (levels > 0 && index == start)
+                opening++;
+            if (levels > 0 && index == end - 1)
+                closing++;
+
+            int middle = start + (end - start) / 2;
+            if (index < middle)
+                end = middle;
+            else
+                start = middle;
+
+            levels++;
+        }
+
+        return (opening, closing, levels);
     }
 
     private static void AppendField(StringBuilder builder, EntityFieldInfo field, string term, ISqlQueryVisitorContext context)
