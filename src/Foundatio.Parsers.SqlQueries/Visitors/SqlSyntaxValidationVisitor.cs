@@ -49,12 +49,12 @@ internal sealed class SqlSyntaxValidationVisitor : ChainableQueryVisitor
 
     public override void Visit(TermRangeNode node, IQueryVisitorContext context)
     {
+        if (String.IsNullOrEmpty(node.Field) && !HasQueryOverride(node))
+            context.AddValidationError("Field is required for term range queries.");
         if (node.Boost is not null)
             context.AddValidationError("Boost is not supported by SQL queries.");
         if (node.Proximity is not null)
             context.AddValidationError("Proximity is not supported by SQL queries.");
-        if (String.IsNullOrEmpty(node.Field) && !HasQueryOverride(node))
-            context.AddValidationError("Field is required for term range queries.");
     }
 
     private static bool HasQueryOverride(IQueryNode node)
