@@ -212,6 +212,7 @@ public class SqlQueryParserTests : TestWithLoggingBase
 
     [Theory]
     [InlineData("FullName:(john OR jane)", "FullName != null")]
+    [InlineData("FullName:(john OR Title:(developer manager))", "FullName != null")]
     [InlineData("Title:developer AND (Salary:1 OR FullName:(john jane))", "Title = \"developer\" AND (Salary = 1 OR FullName != null)")]
     public async Task ToDynamicLinqAsync_WithFieldGroupAndVisitorQuery_UsesVisitorQuery(string query, string expected)
     {
