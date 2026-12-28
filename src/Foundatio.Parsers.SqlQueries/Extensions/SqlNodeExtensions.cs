@@ -436,7 +436,7 @@ public static class SqlNodeExtensions
 
         var builder = new StringBuilder();
         bool isExcluded = node.IsExcluded();
-        bool shouldWrap = isExcluded || (min != null && max != null);
+        bool shouldWrap = isExcluded || (min is not null && max is not null);
 
         if (isExcluded)
             builder.Append("!");
@@ -446,7 +446,7 @@ public static class SqlNodeExtensions
 
         builder.Append(scopePrefix);
 
-        if (min != null)
+        if (min is not null)
         {
             builder.Append(argumentPrefix);
             builder.Append(field.Name);
@@ -454,10 +454,10 @@ public static class SqlNodeExtensions
             AppendField(builder, field, min, context);
         }
 
-        if (min != null && max != null)
+        if (min is not null && max is not null)
             builder.Append(" AND ");
 
-        if (max != null)
+        if (max is not null)
         {
             builder.Append(argumentPrefix);
             builder.Append(field.Name);
