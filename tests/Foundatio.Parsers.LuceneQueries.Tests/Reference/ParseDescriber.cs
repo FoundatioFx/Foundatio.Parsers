@@ -18,7 +18,7 @@ public delegate IQueryNode? ParseWithLexicalElements(out IList<LexicalElement> l
 /// </summary>
 public static class ParseDescriber
 {
-    private static readonly ConcurrentDictionary<Type, PropertyInfo[]> s_properties = new();
+    private static readonly ConcurrentDictionary<Type, PropertyInfo[]> _properties = new();
 
     public static string Describe(string? query, Func<IQueryNode?> parse)
     {
@@ -68,7 +68,7 @@ public static class ParseDescriber
         if (!ReferenceEquals(node.Parent, parent))
             builder.Append("Parent is not the node that holds it;");
 
-        foreach (var property in s_properties.GetOrAdd(node.GetType(), GetDescribedProperties))
+        foreach (var property in _properties.GetOrAdd(node.GetType(), GetDescribedProperties))
         {
             object? value = property.GetValue(node);
             if (value is null or ICollection { Count: 0 })

@@ -26,7 +26,7 @@ public class ParserReferenceTests : TestWithLoggingBase
     private const int MaxStringLength = 200;
     private const string FileName = "query.txt";
 
-    private static readonly JsonSerializerOptions s_readableJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    private static readonly JsonSerializerOptions _readableJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private readonly LuceneQueryParser _parser = new();
     private readonly ReferenceLuceneQueryParser _reference = new();
@@ -44,7 +44,7 @@ public class ParserReferenceTests : TestWithLoggingBase
         // Arrange
         var generator = new QueryGenerator(seed);
 
-        // Act and assert
+        // Act & Assert
         for (int index = 0; index < QueriesPerSeed; index++)
             AssertMatchesReference(generator.Next(), $"seed {seed}, query {index}");
 
@@ -54,6 +54,7 @@ public class ParserReferenceTests : TestWithLoggingBase
     [Fact]
     public void Parse_WithEdgeCaseQueries_MatchesReferenceGrammar()
     {
+        // Act & Assert
         foreach (string query in QueryGenerator.EdgeCases)
             AssertMatchesReference(query, "edge case");
 
@@ -63,6 +64,7 @@ public class ParserReferenceTests : TestWithLoggingBase
     [Fact]
     public void Parse_WithNullQuery_MatchesReferenceGrammar()
     {
+        // Act & Assert
         AssertMatchesReference(null, "null query");
     }
 
@@ -72,7 +74,7 @@ public class ParserReferenceTests : TestWithLoggingBase
         // Arrange
         var strings = AssemblyStrings.Find(typeof(ParserReferenceTests).Assembly).Where(text => text.Length <= MaxStringLength).ToList();
 
-        // Act and assert
+        // Act & Assert
         Assert.Contains("hey/now", strings);
         Assert.Contains("NOT (dog parrot)", strings);
         foreach (string query in strings)
@@ -116,7 +118,7 @@ public class ParserReferenceTests : TestWithLoggingBase
 
         Assert.Fail($"""
             {call} differs from the reference grammar ({origin}).
-            Query:     {JsonSerializer.Serialize(query, s_readableJson)}
+            Query:     {JsonSerializer.Serialize(query, _readableJson)}
             Reference: {expected}
             Actual:    {actual}
             They differ from character {index}: "{expected[index..]}" in the reference, "{actual[index..]}" in the actual result.

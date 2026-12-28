@@ -16,20 +16,20 @@ public sealed class QueryGenerator
     private const int MaxFragments = 11;
     private const string MutationCharacters = ":()[]{}\"/\\^~+-!<>=.| &\tNOTRA1a*_\n";
 
-    private static readonly string[] s_fields = ["a", "x.y", "@include", "field_1", "a\\:b", "NOTx", "ORc", "_exists_x", ">f", "-f", "é"];
+    private static readonly string[] _fields = ["a", "x.y", "@include", "field_1", "a\\:b", "NOTx", "ORc", "_exists_x", ">f", "-f", "é"];
 
-    private static readonly string[] s_values =
+    private static readonly string[] _values =
     [
         "b", "1", "1.5", "now-1d/d", "*", "a*", "\"q r\"", "\"q \\\" r\"", "/re.x\\/y/", "NOTg", "AND1", "b\\ c", "\\-1", ">5", ">=5", "<5",
         "<=\"5\"", "[1 TO 5]", "{1..5}", "[* TO \"x y\"}", "[1 .. 2]", "2024-01-01", "a-b", "TO", ".", "and", "x\u00A0y", "\"\"", "{a TO b]"
     ];
 
-    private static readonly string[] s_modifiers = ["", "", "", "", "~2", "^2", "~2^3", "~", "^\"3\""];
-    private static readonly string[] s_prefixes = ["", "", "", "", "-", "+", "!", "NOT ", "NOT -", "NOT  +"];
-    private static readonly string[] s_separators = [" ", " ", " OR ", " AND ", " || ", " && ", "  ", "\r\n", " AND  ", "", "\n", "\tOR\t"];
-    private static readonly string[] s_colons = [":", ":", ":", " : ", ": "];
+    private static readonly string[] _modifiers = ["", "", "", "", "~2", "^2", "~2^3", "~", "^\"3\""];
+    private static readonly string[] _prefixes = ["", "", "", "", "-", "+", "!", "NOT ", "NOT -", "NOT  +"];
+    private static readonly string[] _separators = [" ", " ", " OR ", " AND ", " || ", " && ", "  ", "\r\n", " AND  ", "", "\n", "\tOR\t"];
+    private static readonly string[] _colons = [":", ":", ":", " : ", ": "];
 
-    private static readonly string[] s_fragments =
+    private static readonly string[] _fragments =
     [
         "a", "x.y", "1", "1.5", "now-1d/d", "*", "a*", "\\:", "\\", "\\\"", "é", "_exists_", "_missing_", "@include", "NOT", "NOT ", "OR", "AND",
         "||", "&&", "TO", "..", ".", ":", ":", "(", "(", ")", ")", "[", "]", "{", "}", "\"", "\"q r\"", "/", "/re.x/", "^", "^2", "~", "~3", "+",
@@ -91,7 +91,7 @@ public sealed class QueryGenerator
     {
         var builder = new StringBuilder();
         for (int count = _random.Next(1, MaxFragments + 1); count > 0; count--)
-            builder.Append(Pick(s_fragments));
+            builder.Append(Pick(_fragments));
 
         return builder.ToString();
     }
@@ -117,14 +117,14 @@ public sealed class QueryGenerator
         for (int index = 0; index < clauseCount; index++)
         {
             if (index > 0)
-                builder.Append(Pick(s_separators));
+                builder.Append(Pick(_separators));
 
-            builder.Append(Pick(s_prefixes));
+            builder.Append(Pick(_prefixes));
             int kind = _random.Next(12);
             if (kind < 2 && depth < MaxGroupDepth && _groupsLeft > 0)
                 AppendGroup(builder, depth);
             else if (kind is 2)
-                builder.Append(_random.Next(2) is 0 ? "_exists_" : "_missing_").Append(Pick(s_colons)).Append(Pick(s_fields));
+                builder.Append(_random.Next(2) is 0 ? "_exists_" : "_missing_").Append(Pick(_colons)).Append(Pick(_fields));
             else
                 AppendTerm(builder);
         }
@@ -134,7 +134,7 @@ public sealed class QueryGenerator
     {
         _groupsLeft--;
         if (_random.Next(2) is 0)
-            builder.Append(Pick(s_fields)).Append(Pick(s_colons));
+            builder.Append(Pick(_fields)).Append(Pick(_colons));
 
         builder.Append('(');
         if (_random.Next(6) is 0)
@@ -149,9 +149,9 @@ public sealed class QueryGenerator
     private void AppendTerm(StringBuilder builder)
     {
         if (_random.Next(3) > 0)
-            builder.Append(Pick(s_fields)).Append(Pick(s_colons));
+            builder.Append(Pick(_fields)).Append(Pick(_colons));
 
-        builder.Append(Pick(s_values)).Append(Pick(s_modifiers));
+        builder.Append(Pick(_values)).Append(Pick(_modifiers));
     }
 
     private string Pick(string[] choices)
