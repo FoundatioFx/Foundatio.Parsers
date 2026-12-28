@@ -46,7 +46,8 @@ services:
       test:
         [
           "CMD",
-          "/opt/mssql-tools/bin/sqlcmd",
+          "/opt/mssql-tools18/bin/sqlcmd",
+          "-C",
           "-Usa",
           "-PP@ssword1",
           "-Q",
