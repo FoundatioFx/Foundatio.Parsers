@@ -488,6 +488,36 @@ public class SqlQueryParserTests : TestWithLoggingBase
     }
 
     [Theory]
+    [InlineData("Companies.Id:[10 TO 20]", 2)]
+    [InlineData("-Companies.Id:[10 TO 20]", 1)]
+    public async Task ToDynamicLinqAsync_WithCollectionRange_ChecksBothEndsOnSameItem(string query, int expectedId)
+    {
+        // Arrange
+        var parser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log));
+        var companiesField = new EntityFieldInfo { Name = "Companies", FullName = "Companies", IsCollection = true, IsNavigation = true };
+        var context = new SqlQueryVisitorContext
+        {
+            Fields =
+            [
+                companiesField,
+                new EntityFieldInfo { Name = "Id", FullName = "Companies.Id", IsNumber = true, Parent = companiesField }
+            ]
+        };
+        Employee[] employees =
+        [
+            new() { Id = 1, Companies = [new Company { Id = 1 }, new Company { Id = 45 }] },
+            new() { Id = 2, Companies = [new Company { Id = 15 }] }
+        ];
+
+        // Act
+        string predicate = await parser.ToDynamicLinqAsync(query, context);
+        var matches = employees.AsQueryable().Where(parser.ParsingConfig, predicate).AsEnumerable().ToArray();
+
+        // Assert
+        Assert.Equal(expectedId, Assert.Single(matches).Id);
+    }
+
+    [Theory]
     [InlineData("NOT salary:>100")]
     [InlineData("!salary:>100")]
     [InlineData("-salary:>100")]
