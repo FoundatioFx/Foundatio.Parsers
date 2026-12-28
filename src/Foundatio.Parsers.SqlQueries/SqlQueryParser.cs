@@ -250,6 +250,7 @@ public class SqlQueryParser : LuceneQueryParser
         copy.AllowLeadingWildcards = options.AllowLeadingWildcards;
         copy.AllowUnresolvedFields = options.AllowUnresolvedFields;
         copy.AllowUnresolvedIncludes = options.AllowUnresolvedIncludes;
+        copy.AllowedMaxClauseCount = options.AllowedMaxClauseCount;
         copy.AllowedMaxNodeDepth = options.AllowedMaxNodeDepth;
         AddAll(copy.AllowedFields, options.AllowedFields);
         AddAll(copy.RestrictedFields, options.RestrictedFields);
