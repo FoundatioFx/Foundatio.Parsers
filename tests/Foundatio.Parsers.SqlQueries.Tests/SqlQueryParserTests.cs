@@ -545,6 +545,29 @@ public class SqlQueryParserTests : TestWithLoggingBase
         Assert.Equal("Jane Doe", Assert.Single(employees).FullName);
     }
 
+    [Theory]
+    [InlineData("John*")]
+    [InlineData("*ohn*")]
+    [InlineData("-Jane*")]
+    public async Task ToDynamicLinqAsync_WithDefaultFieldWildcard_ReturnsMatchingEmployee(string query)
+    {
+        // Arrange
+        var parser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log));
+        var context = new SqlQueryVisitorContext
+        {
+            DefaultFields = ["FullName"],
+            Fields = [new EntityFieldInfo { Name = "FullName", FullName = "FullName", IsString = true }]
+        };
+        Employee[] employees = [new() { FullName = "John Doe" }, new() { FullName = "Jane Doe" }];
+
+        // Act
+        string predicate = await parser.ToDynamicLinqAsync(query, context);
+        var matches = employees.AsQueryable().Where(parser.ParsingConfig, predicate).AsEnumerable().ToArray();
+
+        // Assert
+        Assert.Equal("John Doe", Assert.Single(matches).FullName);
+    }
+
     [Fact]
     public async Task ToDynamicLinqAsync_WithQuestionMarkAndTrailingStar_ReturnsMatchingEmployee()
     {
