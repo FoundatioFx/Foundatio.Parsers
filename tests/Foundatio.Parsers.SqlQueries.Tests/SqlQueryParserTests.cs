@@ -43,9 +43,9 @@ public class SqlQueryParserTests : TestWithLoggingBase
         // Act
         _ = setting switch
         {
-            "property" => parser.Configuration.UseEntityTypePropertyFilter(property => property.Name != nameof(Employee.Salary)),
-            "navigation" => parser.Configuration.UseEntityTypeNavigationFilter(navigation => navigation.Name != nameof(Employee.CurrentCompany)),
-            "skip-navigation" => parser.Configuration.UseEntityTypeSkipNavigationFilter(navigation => navigation.Name != nameof(Employee.Companies)),
+            "property" => parser.Configuration.UseEntityTypePropertyFilter(property => !String.Equals(property.Name, nameof(Employee.Salary))),
+            "navigation" => parser.Configuration.UseEntityTypeNavigationFilter(navigation => !String.Equals(navigation.Name, nameof(Employee.CurrentCompany))),
+            "skip-navigation" => parser.Configuration.UseEntityTypeSkipNavigationFilter(navigation => !String.Equals(navigation.Name, nameof(Employee.Companies))),
             "depth" => parser.Configuration.SetFieldDepth(0),
             _ => throw new ArgumentOutOfRangeException(nameof(setting), setting, null)
         };
@@ -55,8 +55,8 @@ public class SqlQueryParserTests : TestWithLoggingBase
         Assert.NotNull(before.Fields);
         Assert.NotNull(after.Fields);
         Assert.NotNull(after.ValidationOptions);
-        Assert.Contains(before.Fields, field => field.FullName == hiddenField);
-        Assert.DoesNotContain(after.Fields, field => field.FullName == hiddenField);
+        Assert.Contains(before.Fields, field => String.Equals(field.FullName, hiddenField));
+        Assert.DoesNotContain(after.Fields, field => String.Equals(field.FullName, hiddenField));
         Assert.DoesNotContain(hiddenField, after.ValidationOptions.AllowedFields);
     }
 
@@ -85,7 +85,7 @@ public class SqlQueryParserTests : TestWithLoggingBase
         Assert.NotNull(second.Fields);
         Assert.True(filterCallsAfterFirstContext > 0);
         Assert.Equal(filterCallsAfterFirstContext, filterCalls);
-        Assert.DoesNotContain(second.Fields, field => field.FullName == "age");
+        Assert.DoesNotContain(second.Fields, field => String.Equals(field.FullName, "age"));
     }
 
     [Fact]
@@ -99,7 +99,7 @@ public class SqlQueryParserTests : TestWithLoggingBase
         var unfilteredParser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log));
         var filteredParser = new SqlQueryParser(configuration => configuration
             .SetLoggerFactory(Log)
-            .UseEntityTypePropertyFilter(property => property.Name != nameof(Employee.Salary)));
+            .UseEntityTypePropertyFilter(property => !String.Equals(property.Name, nameof(Employee.Salary))));
 
         // Act
         var unfilteredContext = unfilteredParser.GetContext(entityType);
@@ -111,8 +111,8 @@ public class SqlQueryParserTests : TestWithLoggingBase
         Assert.NotNull(unfilteredContext.Fields);
         Assert.NotNull(filteredContext.Fields);
         Assert.NotNull(filteredContext.ValidationOptions);
-        Assert.Contains(unfilteredContext.Fields, field => field.FullName == "Salary");
-        Assert.DoesNotContain(filteredContext.Fields, field => field.FullName == "Salary");
+        Assert.Contains(unfilteredContext.Fields, field => String.Equals(field.FullName, "Salary"));
+        Assert.DoesNotContain(filteredContext.Fields, field => String.Equals(field.FullName, "Salary"));
         Assert.DoesNotContain("Salary", filteredContext.ValidationOptions.AllowedFields);
         Assert.False(filteredValidation.IsValid);
         Assert.Contains("Salary", filteredValidation.Message);
