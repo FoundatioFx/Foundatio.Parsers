@@ -969,6 +969,22 @@ public class SqlQueryParserTests : TestWithLoggingBase
     }
 
     [Fact]
+    public void GetContext_WithFieldDepthLimit_KeepsEveryNavigationToSameType()
+    {
+        // Arrange
+        using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>().UseSqlServer().Options);
+        var parser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log).SetFieldDepth(1));
+
+        // Act
+        var context = parser.GetContext(db.Employees.EntityType);
+
+        // Assert
+        Assert.Contains("CurrentCompany.Name", context.ValidationOptions!.AllowedFields);
+        Assert.Contains("Companies.Name", context.ValidationOptions.AllowedFields);
+        Assert.DoesNotContain("Companies.DataDefinitions.Key", context.ValidationOptions.AllowedFields);
+    }
+
+    [Fact]
     public async Task CanUseNavigationFields()
     {
         var sp = GetServiceProvider();
