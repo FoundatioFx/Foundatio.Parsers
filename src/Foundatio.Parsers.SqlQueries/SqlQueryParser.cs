@@ -104,7 +104,7 @@ public class SqlQueryParser : LuceneQueryParser
         fields = fields.ToList();
 
         var validationOptions = CopyValidationOptions(Configuration.ValidationOptions);
-        if (validationOptions.AllowedFields.Count == 0)
+        if (validationOptions.AllowedFields.Count is 0)
         {
             foreach (string field in fields.Where(f => !f.IsNavigation && f.FullName is not null).Select(f => f.FullName!))
                 validationOptions.AllowedFields.Add(field);
