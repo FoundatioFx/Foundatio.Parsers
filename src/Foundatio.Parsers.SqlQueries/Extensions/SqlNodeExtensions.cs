@@ -444,14 +444,14 @@ public static class SqlNodeExtensions
         if (shouldWrap)
             builder.Append("(");
 
+        builder.Append(scopePrefix);
+
         if (min != null)
         {
-            builder.Append(scopePrefix);
             builder.Append(argumentPrefix);
             builder.Append(field.Name);
             builder.Append(node.MinInclusive is true ? " >= " : " > ");
             AppendField(builder, field, min, context);
-            builder.Append(fieldSuffix);
         }
 
         if (min != null && max != null)
@@ -459,13 +459,13 @@ public static class SqlNodeExtensions
 
         if (max != null)
         {
-            builder.Append(scopePrefix);
             builder.Append(argumentPrefix);
             builder.Append(field.Name);
             builder.Append(node.MaxInclusive is true ? " <= " : " < ");
             AppendField(builder, field, max, context);
-            builder.Append(fieldSuffix);
         }
+
+        builder.Append(fieldSuffix);
 
         if (shouldWrap)
             builder.Append(")");
