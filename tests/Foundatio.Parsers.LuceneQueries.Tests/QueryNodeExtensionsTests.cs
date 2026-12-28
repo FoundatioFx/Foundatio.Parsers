@@ -1,5 +1,9 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
 using Foundatio.Parsers.LuceneQueries.Extensions;
 using Foundatio.Parsers.LuceneQueries.Nodes;
+using Foundatio.Parsers.LuceneQueries.Visitors;
 using Xunit;
 
 namespace Foundatio.Parsers.LuceneQueries.Tests;
@@ -230,5 +234,102 @@ public class QueryNodeExtensionsTests
         // Assert
         Assert.Same(root, boundary.Parent);
         Assert.Equal(boundaryIsNegated, result);
+    }
+
+    [Theory]
+    [InlineData("a b OR c AND d")]
+    [InlineData("1 OR f:(2 OR (3 OR 4) OR g:(5 OR 6 OR [7 TO 8]) OR 9) OR 10")]
+    [InlineData("(((a) b) f:c) NOT g:(d (e f:(g h)) i) j")]
+    public async Task GetDefaultFields_WhileVisiting_MatchesFieldsFoundFromNode(string query)
+    {
+        // Arrange
+        var result = await new LuceneQueryParser().ParseAsync(query);
+        var context = new QueryVisitorContext { DefaultFields = ["d1", "d2"] };
+        var visitor = new DefaultFieldsVisitor();
+
+        // Act
+        await visitor.AcceptAsync(result!, context);
+
+        // Assert
+        Assert.NotEmpty(visitor.Results);
+        Assert.All(visitor.Results, item => Assert.Equal(item.FromNode, item.FromContext));
+    }
+
+    [Fact]
+    public async Task GetDefaultFields_WhenGroupIsMovedAfterVisiting_UsesNewScope()
+    {
+        // Arrange
+        var root = (GroupNode)(await new LuceneQueryParser().ParseAsync("a OR b"))!;
+        var context = new QueryVisitorContext { DefaultFields = ["d"] };
+        await new DefaultFieldsVisitor().AcceptAsync(root, context);
+
+        // Act
+        _ = new GroupNode { Field = "f", HasParens = true, Left = root };
+
+        // Assert
+        Assert.Equal(["f"], context.GetDefaultFields(root.Left!)!);
+    }
+
+    [Fact]
+    public async Task GetDefaultFields_WhenGroupIsChangedAfterVisit_UsesNewScope()
+    {
+        // Arrange
+        var root = (GroupNode)(await new LuceneQueryParser().ParseAsync("f:(a OR b OR c OR d)"))!;
+        var middle = (GroupNode)((GroupNode)root.Left!).Right!;
+        var last = (GroupNode)middle.Right!;
+        var context = new QueryVisitorContext();
+        await new DefaultFieldsVisitor().AcceptAsync(last, context);
+
+        // Act
+        middle.HasParens = true;
+        middle.Field = "x";
+
+        // Assert
+        Assert.Equal(["x"], context.GetDefaultFields(last.Left!)!);
+    }
+
+    [Fact]
+    public async Task GetDefaultFields_WhenGroupIsChangedAfterItsChildren_UsesNewScope()
+    {
+        // Arrange
+        var root = await new LuceneQueryParser().ParseAsync("f:(a OR b OR c)");
+        var context = new QueryVisitorContext { DefaultFields = ["d"] };
+        var visitor = new DefaultFieldsVisitor(group =>
+        {
+            if (group.HasParens || group.Parent is null)
+                return;
+
+            group.HasParens = true;
+            group.Field = "x";
+        });
+
+        // Act
+        await visitor.AcceptAsync(root!, context);
+
+        // Assert
+        Assert.Contains(visitor.Results, item => item.FromNode is ["x"]);
+        Assert.All(visitor.Results, item => Assert.Equal(item.FromNode, item.FromContext));
+    }
+
+    private sealed class DefaultFieldsVisitor(Action<GroupNode>? changeGroup = null) : ChainableQueryVisitor
+    {
+        public List<(string[]? FromNode, string[]? FromContext)> Results { get; } = [];
+
+        public override async Task VisitAsync(GroupNode node, IQueryVisitorContext context)
+        {
+            await base.VisitAsync(node, context);
+            changeGroup?.Invoke(node);
+            foreach (var child in node.Children)
+                Compare(child, context);
+        }
+
+        public override void Visit(TermNode node, IQueryVisitorContext context) => Compare(node, context);
+
+        public override void Visit(TermRangeNode node, IQueryVisitorContext context) => Compare(node, context);
+
+        private void Compare(IQueryNode node, IQueryVisitorContext context)
+        {
+            Results.Add((node.GetDefaultFields(context.DefaultFields), context.GetDefaultFields(node)));
+        }
     }
 }

@@ -45,7 +45,7 @@ internal sealed class MappingValidationVisitor : ChainableQueryVisitor
             await ValidateFieldAsync(node.Field, node.GetOriginalField() ?? node.Field, context).AnyContext();
         }
         else if (node is not GroupNode && context.QueryType is QueryTypes.Query
-            && node.GetDefaultFields(context.DefaultFields) is { } defaultFields)
+            && context.GetDefaultFields(node) is { } defaultFields)
         {
             foreach (string field in defaultFields)
                 await ValidateFieldAsync(field, field, context).AnyContext();

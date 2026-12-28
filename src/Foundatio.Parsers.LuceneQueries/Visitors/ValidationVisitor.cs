@@ -103,7 +103,7 @@ public class ValidationVisitor : ChainableQueryVisitor
         }
         else
         {
-            string[]? fields = node.GetDefaultFields(context.DefaultFields);
+            string[]? fields = context.GetDefaultFields(node);
             if (fields == null || fields.Length == 0)
                 validationResult.ReferencedFields.Add("");
             else
