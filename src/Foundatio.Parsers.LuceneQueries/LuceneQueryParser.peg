@@ -19,6 +19,7 @@
     }
 }
 
+// LuceneQueryReader reads ordinary queries without this grammar, so change both. ParserReferenceTests compares them.
 start<GroupNode>
   = _* node:node? _* EOF
     {

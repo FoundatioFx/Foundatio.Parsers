@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using Foundatio.Parsers.LuceneQueries.Nodes;
 using Foundatio.Parsers.LuceneQueries.Visitors;
+using Pegasus.Common.Tracing;
 
 namespace Foundatio.Parsers.LuceneQueries;
 
@@ -9,8 +10,21 @@ public partial class LuceneQueryParser : IQueryParser
 {
     public virtual Task<IQueryNode?> ParseAsync(string query, IQueryVisitorContext? context = null)
     {
-        var result = Parse(query);
-        return Task.FromResult<IQueryNode?>(result);
+        return Task.FromResult<IQueryNode?>(Parse(query));
+    }
+
+    /// <summary>
+    /// Parses a query into a tree without running any visitors.
+    /// </summary>
+    /// <param name="query">The query to parse.</param>
+    /// <returns>The root of the tree. An empty query gives a group without clauses.</returns>
+    /// <exception cref="FormatException">The query is not valid. <c>Data["cursor"]</c> holds the position of the error.</exception>
+    public GroupNode Parse(string query)
+    {
+        // A tracer follows the rules of the grammar, so it needs the generated parser.
+        var result = Tracer == NullTracer.Instance ? LuceneQueryReader.Read(query) : null;
+
+        return result ?? Parse(query, fileName: null);
     }
 
     public IQueryNode? Parse(string query, IQueryVisitorContext? context)
