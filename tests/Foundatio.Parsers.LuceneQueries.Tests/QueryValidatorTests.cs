@@ -499,6 +499,21 @@ public class QueryValidatorTests : TestWithLoggingBase
     }
 
     [Fact]
+    public async Task ValidateQueryAndThrowAsync_WithOptionsOnContext_DoesNotChangeOptions()
+    {
+        // Arrange
+        var options = new QueryValidationOptions { AllowedMaxClauseCount = 2 };
+        await QueryValidator.ValidateQueryAndThrowAsync("a b", context: new QueryVisitorContext { ValidationOptions = options });
+
+        // Act
+        var result = await QueryValidator.ValidateQueryAsync("a b c", options);
+
+        // Assert
+        Assert.False(options.ShouldThrow);
+        Assert.False(result.IsValid);
+    }
+
+    [Fact]
     public async Task RunAsync_WithRootThatOverridesAcceptAsync_ValidatesTheNodeItForwardsTo()
     {
         // Arrange

@@ -112,9 +112,8 @@ public class QueryValidator
             if (context is null)
                 context = new QueryVisitorContext();
 
-            options ??= context.GetValidationOptions();
-            options.ShouldThrow = true;
-            context.SetValidationOptions(options);
+            if (options is not null)
+                context.SetValidationOptions(options);
 
             // Visitors never nullify a non-null root in practice; this guard satisfies NRT
             // and produces a clear validation error if a visitor unexpectedly returns null.
@@ -137,7 +136,11 @@ public class QueryValidator
             if (includeResolver is not null)
                 node = EnsureNode(await IncludeVisitor.RunAsync(node, includeResolver, context as IQueryVisitorContextWithIncludeResolver).AnyContext());
 
-            return await ValidationVisitor.RunAsync(node, context).AnyContext();
+            var result = await ValidationVisitor.RunAsync(node, context).AnyContext();
+            if (!result.IsValid)
+                throw new QueryValidationException($"Invalid query: {result.Message}", result);
+
+            return result;
         }
         catch (FormatException ex)
         {
