@@ -568,6 +568,54 @@ public class SqlQueryParserTests : TestWithLoggingBase
         Assert.Equal("John Doe", Assert.Single(matches).FullName);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ToDynamicLinqAsync_WithDefaultFieldStar_MatchesFieldStar(bool removeEmptyTokens)
+    {
+        // Arrange
+        var serviceProvider = GetServiceProvider();
+        await using var db = await GetSampleContextWithDataAsync(serviceProvider);
+        db.Companies.Add(new Company { Name = "Empty", Location = "" });
+        db.Companies.Add(new Company { Name = "Populated", Location = "john" });
+        await db.SaveChangesAsync(TestCancellationToken);
+        var parser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log).SetDefaultFields(["Location"]));
+        if (removeEmptyTokens)
+            parser.Configuration.SetSearchTokenizer(s => s.Tokens = s.Term.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList());
+
+        // Act
+        string fieldPredicate = await parser.ToDynamicLinqAsync("Location:*", parser.GetContext(db.Companies.EntityType));
+        string defaultPredicate = await parser.ToDynamicLinqAsync("*", parser.GetContext(db.Companies.EntityType));
+        var fieldMatches = await db.Companies.Where(parser.ParsingConfig, fieldPredicate).Select(c => c.Name).Order().ToListAsync(TestCancellationToken);
+        var defaultMatches = await db.Companies.Where(parser.ParsingConfig, defaultPredicate).Select(c => c.Name).Order().ToListAsync(TestCancellationToken);
+
+        // Assert
+        Assert.Equal(["Empty", "Populated"], fieldMatches);
+        Assert.Equal(fieldMatches, defaultMatches);
+    }
+
+    [Theory]
+    [InlineData(@"jo\*n")]
+    [InlineData(@"jo\**")]
+    public async Task ToDynamicLinqAsync_WithDefaultFieldEscapedStar_ReturnsLiteralMatch(string query)
+    {
+        // Arrange
+        var parser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log));
+        var context = new SqlQueryVisitorContext
+        {
+            DefaultFields = ["FullName"],
+            Fields = [new EntityFieldInfo { Name = "FullName", FullName = "FullName", IsString = true }]
+        };
+        Employee[] employees = [new() { FullName = "jo*n" }, new() { FullName = "john" }];
+
+        // Act
+        string predicate = await parser.ToDynamicLinqAsync(query, context);
+        var matches = employees.AsQueryable().Where(parser.ParsingConfig, predicate).AsEnumerable().ToArray();
+
+        // Assert
+        Assert.Equal("jo*n", Assert.Single(matches).FullName);
+    }
+
     [Fact]
     public async Task ToDynamicLinqAsync_WithQuestionMarkAndTrailingStar_ReturnsMatchingEmployee()
     {
