@@ -221,7 +221,10 @@ public static class SqlNodeExtensions
                     fieldTerms[fieldInfo] = searchTerm;
                 }
 
-                context.SearchTokenizer?.Invoke(searchTerm);
+                // A lone star has no text to tokenize
+                if (literalTerm.Length > 0 || wildcardKind is SqlWildcardKind.None)
+                    context.SearchTokenizer?.Invoke(searchTerm);
+
                 if (searchTerm.Tokens == null)
                     searchTerm.Tokens = [searchTerm.Term];
                 else
