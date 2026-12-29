@@ -198,6 +198,29 @@ public class SyntaxCompatibilityTests : TestWithLoggingBase
         Assert.Contains($"Query uses field(s) ({name}) that are not allowed to be used.", exception.Message);
     }
 
+    [Fact]
+    public async Task BuildQueryAsync_WithSkippedInclude_KeepsTermWithoutReferencingField()
+    {
+        // Arrange
+        var parser = new ElasticQueryParser(configuration => configuration
+            .SetLoggerFactory(Log)
+            .UseMappings(_resolver)
+            .UseIncludes(_ => "keyword:included", (_, _) => true));
+        var context = new ElasticQueryVisitorContext { UseScoring = true };
+        context.SetValidationOptions(new QueryValidationOptions { AllowedFields = { "keyword" } });
+
+        // Act
+        var query = await parser.BuildQueryAsync("@include:saved", context);
+
+        // Assert
+        Assert.True(context.IsValid(), context.GetValidationResult().Message);
+        Assert.Empty(context.GetValidationResult().ReferencedFields);
+        Assert.Empty(context.GetValidationResult().ReferencedIncludes);
+        Assert.NotNull(query.Term);
+        Assert.Equal("@include", query.Term.Field);
+        Assert.Equal("saved", query.Term.Value.ToString());
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
