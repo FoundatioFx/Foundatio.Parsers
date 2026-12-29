@@ -209,6 +209,30 @@ public class CombineQueriesVisitorTests : TestWithLoggingBase
         Assert.Equal(3, query.Bool.Should.Count);
     }
 
+    [Fact]
+    public async Task BuildQueryAsync_WhenReturnedClausesAreCleared_KeepsOtherGroupsUnchanged()
+    {
+        // Arrange
+        var parser = CreateParser();
+        var root = (GroupNode)(await parser.ParseAsync("f:a OR f:b OR f:c OR f:d", new ElasticQueryVisitorContext { UseScoring = true }))!;
+        var query = (await root.GetQueryAsync())!;
+        var rest = (await root.Right!.GetQueryAsync())!;
+        var clauses = query.Bool!.Should!;
+
+        // Act
+        clauses.Add(new TermQuery("f", "e"));
+        bool isRemoved = clauses.Remove(clauses.Last());
+        var clausesAfterRemove = GetTerms(query).ToList();
+        clauses.Clear();
+
+        // Assert
+        Assert.True(isRemoved);
+        Assert.Equal(["f:a", "f:b", "f:c", "f:d"], clausesAfterRemove);
+        Assert.Empty(clauses);
+        Assert.Equal(["f:b", "f:c", "f:d"], GetTerms(rest));
+        Assert.Equal(["f:c", "f:d"], GetTerms((await ((GroupNode)root.Right!).Right!.GetQueryAsync())!));
+    }
+
     private ElasticQueryParser CreateParser() => new(configuration => configuration.SetLoggerFactory(Log));
 
     private static string CreateQuery(int count, string separator)
