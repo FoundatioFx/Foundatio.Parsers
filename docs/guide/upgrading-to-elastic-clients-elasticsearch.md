@@ -147,6 +147,12 @@ Other `UseMappings` overload changes:
 | `UseMappings(IElasticClient, string)`                          | `UseMappings(ElasticsearchClient, string)`     |
 | `UseMappings(Func<ITypeMapping>, Inferrer)`                    | `UseMappings(Func<TypeMapping>, Inferrer)`     |
 
+### Custom HTTP Handlers
+
+`UseMappings` and `ElasticMappingResolver.Create` with a client always load the mapping with a synchronous request, even when you await the lookup. A custom `DelegatingHandler` that overrides only `SendAsync`, for example to sign requests, is skipped for that request: it is sent unsigned, without an error from this library.
+
+Override `Send` as well as `SendAsync`, or load the mapping with [`CreateWithAsyncLoader`](./elastic-mappings#custom-mapping-resolver).
+
 ## Query Type Changes
 
 All query types changed from object-initializer style to constructor-based:
@@ -309,6 +315,7 @@ The new client's auto-mapping maps C# `int` properties to `long` instead of `int
 - [ ] Update `BuildAggregationsAsync` return type from `AggregationContainer` to `AggregationMap`
 - [ ] Update `BuildSortAsync` return type from `IEnumerable<IFieldSort>` to `ICollection<SortOptions>`
 - [ ] Update `UseMappings` calls (change `Func<..., ...>` to `Action<...>`, change client type)
+- [ ] Override `Send` as well as `SendAsync` in custom HTTP handlers
 - [ ] Update property mapping syntax (remove `.Name(e => e.Prop)` wrapper)
 - [ ] Replace `AutoMap()` calls with explicit property mappings
 - [ ] Replace `.Dynamic(false)` with `.Dynamic(DynamicMapping.False)`

@@ -2,9 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Elastic.Clients.Elasticsearch;
+using Elastic.Clients.Elasticsearch.IndexManagement;
 using Elastic.Clients.Elasticsearch.Mapping;
 using Elastic.Clients.Elasticsearch.QueryDsl;
 using Elastic.Transport;
@@ -1637,6 +1641,37 @@ public class ElasticMappingResolverUnitTests : TestWithLoggingBase, IDisposable
         Assert.True(awaited?.Found);
         Assert.NotEqual(callingThread, requestThread);
         Assert.False(usedThreadPool);
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    public async Task GetMappingAsync_WithSigningHandler_SignsRequestWhenHandlerOverridesMethodTheLoaderUses(
+        bool overridesSend, bool useAsyncLoader, bool expectedSigned)
+    {
+        // Arrange
+        var transport = new RecordingHandler();
+        var invoker = new HttpRequestInvoker((_, _) => overridesSend
+            ? new SigningHandler { InnerHandler = transport }
+            : new AsyncOnlySigningHandler { InnerHandler = transport });
+        using var settings = new ElasticsearchClientSettings(new SingleNodePool(new Uri("http://localhost:9200")), invoker);
+        var client = new ElasticsearchClient(settings);
+        using var resolver = useAsyncLoader
+            ? ElasticMappingResolver.CreateWithAsyncLoader(async cancellationToken =>
+            {
+                var response = await client.Indices.GetMappingAsync(new GetMappingRequest("documents"), cancellationToken);
+                return response.Mappings.Values.FirstOrDefault()?.Mappings;
+            }, client.Infer, logger: _logger)
+            : ElasticMappingResolver.Create(client, "documents", _logger);
+
+        // Act
+        var mapping = await resolver.GetMappingAsync("title", cancellationToken: TestCancellationToken);
+
+        // Assert
+        Assert.True(mapping?.Found);
+        Assert.Equal(expectedSigned, Assert.Single(transport.SignedRequests));
     }
 
     [Theory]
@@ -4078,6 +4113,48 @@ public class ElasticMappingResolverUnitTests : TestWithLoggingBase, IDisposable
 
         thread.Start();
         return completion.Task;
+    }
+
+    private class AsyncOnlySigningHandler : DelegatingHandler
+    {
+        public const string HeaderName = "x-signature";
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            request.Headers.Add(HeaderName, "signed");
+            return base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    private sealed class SigningHandler : AsyncOnlySigningHandler
+    {
+        protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            request.Headers.Add(HeaderName, "signed");
+            return base.Send(request, cancellationToken);
+        }
+    }
+
+    private sealed class RecordingHandler : HttpMessageHandler
+    {
+        public List<bool> SignedRequests { get; } = [];
+
+        protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            SignedRequests.Add(request.Headers.Contains(AsyncOnlySigningHandler.HeaderName));
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"documents":{"mappings":{"properties":{"title":{"type":"text"}}}}}""", Encoding.UTF8, "application/json")
+            };
+            response.Headers.Add("x-elastic-product", "Elasticsearch");
+
+            return response;
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            return Task.FromResult(Send(request, cancellationToken));
+        }
     }
 
     private sealed class CapturingLogger : MEL.ILogger
