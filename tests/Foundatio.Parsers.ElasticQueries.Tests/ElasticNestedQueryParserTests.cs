@@ -1244,9 +1244,7 @@ public class ElasticNestedQueryParserTests : ElasticsearchTestBase
             .Query(q => q.Nested(n => n
                 .Path("nested")
                 .Query(q2 => q2.Bool(b => b.Should(
-                    s1 => s1.Bool(b2 => b2.MustNot(mn => mn.Nested(n2 => n2
-                        .Path("nested")
-                        .Query(nq => nq.Match(m => m.Field("nested.field1").Query("excluded")))))),
+                    s1 => s1.Bool(b2 => b2.MustNot(mn => mn.Match(m => m.Field("nested.field1").Query("excluded")))),
                     s2 => s2.Term(t => t.Field("nested.field4").Value(10))
                 ).MinimumShouldMatch(1))))), TestCancellationToken);
 
@@ -1254,7 +1252,8 @@ public class ElasticNestedQueryParserTests : ElasticsearchTestBase
         _logger.LogInformation("Expected: {Request}", expectedRequest);
 
         Assert.Equal(expectedRequest, actualRequest);
-        Assert.Equal(expectedResponse.Total, actualResponse.Total);
+        Assert.True(actualResponse.IsValidResponse, actualResponse.DebugInformation);
+        Assert.Equal("parent2", Assert.Single(actualResponse.Documents).Field1);
     }
 
     public class MyDeeplyNestedType
@@ -2271,6 +2270,101 @@ public class ElasticNestedQueryParserTests : ElasticsearchTestBase
 
         // Act
         var query = await parser.BuildQueryAsync("resellers.price:(10 OR 50)", new ElasticQueryVisitorContext { UseScoring = true });
+        var response = await Client.SearchAsync<Product>(d => d.Indices(index).Query(query), TestCancellationToken);
+        _logger.LogInformation("Request: {Request}", response.GetRequest());
+
+        // Assert
+        // p4 has a reseller at 50, but it is ebay: the filter and the price must match one reseller.
+        Assert.True(response.IsValidResponse, response.DebugInformation);
+        Assert.Equal(0, response.Shards.Failed);
+        Assert.Equal(["p1"], response.Documents.Select(d => d.Name));
+    }
+
+    [Theory]
+    [InlineData("resellers:(resellers.name:(amazon OR ebay) AND resellers.price:>=40)", "p4")]
+    [InlineData("resellers:(NOT resellers.name:(amazon OR ebay) AND resellers.price:>=20)", "p3")]
+    [InlineData("resellers:(-resellers:(resellers.name:amazon) OR resellers.price:20)", "p2,p3,p4")]
+    [InlineData("resellers:(resellers.price:(10 OR 50))", "p1,p4")]
+    [InlineData("resellers.name:(amazon OR resellers.name:(walmart))", "p1,p3,p4")]
+    public async Task BuildQueryAsync_WithNestedGroupInsideNestedGroup_MatchesNestedObjects(string text, string expectedNames)
+    {
+        // Arrange
+        string index = await CreateResellerIndexAsync();
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseMappings<Product>(Client).UseNested());
+
+        foreach (bool scoring in new[] { true, false })
+        {
+            // Act
+            var query = await parser.BuildQueryAsync(text, new ElasticQueryVisitorContext { UseScoring = scoring });
+            var response = await Client.SearchAsync<Product>(d => d.Indices(index).Query(query), TestCancellationToken);
+            _logger.LogInformation("Scoring {Scoring}: {Request}", scoring, response.GetRequest());
+
+            // Assert
+            Assert.True(response.IsValidResponse, response.DebugInformation);
+            Assert.Equal(0, response.Shards.Failed);
+            Assert.Equal(expectedNames.Split(','), response.Documents.Select(d => d.Name).Order());
+        }
+    }
+
+    [Theory]
+    [InlineData("parent:(parent.field1:a AND parent.child:(parent.child.field1:x AND parent.child.field4:1))")]
+    [InlineData("parent:(parent.child:(parent.child.field1:x AND parent.child.field4:1) AND parent.field1:(a OR b))")]
+    public async Task BuildQueryAsync_WithChildNestedGroupInsideParentGroup_OpensChildPath(string text)
+    {
+        // Arrange
+        string index = await CreateRandomIndexAsync<MyDeeplyNestedType>(d => d.Properties(p => p
+            .Keyword(e => e.Field1)
+            .Nested("parent", o => o.Properties(p1 => p1
+                .Keyword("field1")
+                .Nested("child", o1 => o1.Properties(p2 => p2
+                    .Keyword("field1")
+                    .IntegerNumber("field4")
+                ))
+            ))
+        ));
+        var indexed = await Client.IndexManyAsync([
+            new MyDeeplyNestedType
+            {
+                Field1 = "same child",
+                Parent = { new MyMiddleNestedType { Field1 = "a", Child = { new MyType { Field1 = "x", Field4 = 1 } } } }
+            },
+            new MyDeeplyNestedType
+            {
+                Field1 = "different children",
+                Parent = { new MyMiddleNestedType { Field1 = "a", Child = { new MyType { Field1 = "x", Field4 = 2 }, new MyType { Field1 = "y", Field4 = 1 } } } }
+            }
+        ], index, TestCancellationToken);
+        Assert.False(indexed.Errors, indexed.DebugInformation);
+        await Client.Indices.RefreshAsync(index, cancellationToken: TestCancellationToken);
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseMappings<MyDeeplyNestedType>(Client).UseNested());
+
+        foreach (bool scoring in new[] { true, false })
+        {
+            // Act
+            var query = await parser.BuildQueryAsync(text, new ElasticQueryVisitorContext { UseScoring = scoring });
+            var response = await Client.SearchAsync<MyDeeplyNestedType>(d => d.Indices(index).Query(query), TestCancellationToken);
+            _logger.LogInformation("Scoring {Scoring}: {Request}", scoring, response.GetRequest());
+
+            // Assert
+            Assert.True(response.IsValidResponse, response.DebugInformation);
+            Assert.Equal(0, response.Shards.Failed);
+            Assert.Equal("same child", Assert.Single(response.Documents).Field1);
+        }
+    }
+
+    [Fact]
+    public async Task BuildQueryAsync_WithNestedGroupInsideNestedGroupAndNestedFilter_AppliesFilterToSameNestedObject()
+    {
+        // Arrange
+        string index = await CreateResellerIndexAsync();
+        var parser = new ElasticQueryParser(c => c
+            .SetLoggerFactory(Log)
+            .UseMappings<Product>(Client)
+            .UseNestedFilter((path, _, _, _) => path is "resellers" ? (Query?)new TermQuery("resellers.name", "amazon") : null)
+            .UseNested());
+
+        // Act
+        var query = await parser.BuildQueryAsync("resellers:(resellers.price:(10 OR 50))", new ElasticQueryVisitorContext { UseScoring = true });
         var response = await Client.SearchAsync<Product>(d => d.Indices(index).Query(query), TestCancellationToken);
         _logger.LogInformation("Request: {Request}", response.GetRequest());
 

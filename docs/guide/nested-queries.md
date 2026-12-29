@@ -357,6 +357,8 @@ The `IsInsideNestedGroup` check walks up the parent chain looking for any ancest
 }
 ```
 
+**4. Nested groups inside a nested group** -- A group for a nested path that sits inside another group for the same path does not open the path again. `nested:(nested.field1:(value1 OR value2) AND nested.field4:>=5)` and `nested:(-nested:(nested.field1:value1) OR nested.field4:10)` each build a single `NestedQuery`, so every clause, including a negated one, is evaluated against the same nested object. Elasticsearch fails, or answers wrongly, a `nested` query placed inside another `nested` query for the same path. The inner group keeps its nested path tag; only the outermost group for a path gets the `NestedQuery`.
+
 ### How CombineQueriesVisitor Assembles the Final Query
 
 `CombineQueriesVisitor` runs at priority 10000 (after all other visitors). It uses post-order traversal so that child queries are built before the parent combines them:
@@ -490,7 +492,7 @@ When a single nested array contains documents of different logical types (e.g., 
 
 ### How It Works
 
-1. **`NestedVisitor`** calls the resolver whenever a node introduces or participates in a nested scope. For standalone nested field nodes (e.g., `resellers.price:10`), the resolver is called for each field. For explicit nested groups (e.g., `resellers:(resellers.name:x resellers.price:10)`), inner field nodes are skipped and the resolver is called once on the group node. If the resolver returns a non-null `Query`, it is stored as `@NestedFilter` metadata on that node.
+1. **`NestedVisitor`** calls the resolver whenever a node introduces or participates in a nested scope. For standalone nested field nodes (e.g., `resellers.price:10`), the resolver is called for each field. For explicit nested groups (e.g., `resellers:(resellers.name:x resellers.price:10)`), inner field nodes are skipped and the resolver is called once on the group node. In a query, a group inside it for the same path is skipped as well. If the resolver returns a non-null `Query`, it is stored as `@NestedFilter` metadata on that node.
 
 2. **`CombineQueriesVisitor`** reads the `@NestedFilter` from coalesced nodes and combines the filter into each child's query (in `bool.filter` context) before combining with the group operator. This ensures correct semantics for both AND and OR groups — each child query is individually constrained by its filter. For explicit grouped nested queries, the filter stored on the group node is applied to the group's inner query.
 
