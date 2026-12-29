@@ -10,12 +10,15 @@
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
-    "mermaid": "^11.16.1",
+    "mermaid": "^11.17.2",
     "vitepress": "^2.0.0-alpha.19",
     "vitepress-plugin-llms": "^1.13.4",
     "vitepress-plugin-mermaid": "^2.0.17"
   },
   "overrides": {
+    "mermaid": {
+      "katex": "^0.18.2"
+    },
     "vitepress-plugin-mermaid": {
       "vitepress": "$vitepress"
     }
