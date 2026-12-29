@@ -17,9 +17,11 @@ namespace Foundatio.Parsers.ElasticQueries;
 
 /// <summary>Resolves fields using cached code and server mappings.</summary>
 /// <remarks>
-/// Async lookups cancel only the caller's wait, not a shared load. Dispose the resolver to cancel its loader
-/// lifetime. Loaders must enforce their own finite timeout. Synchronous APIs block when using an async loader;
-/// async APIs also block if the configured loader is synchronous. Configure the resolver before sharing it.
+/// Async lookups cancel only the caller's wait, not a shared load. Disposing the resolver releases its callers and
+/// cancels an async loader; a synchronous loader runs until it returns. Loaders must enforce their own finite timeout.
+/// Async APIs run a synchronous loader on its own thread. Synchronous APIs block when using an async loader, and many
+/// at once can exhaust the thread pool that the loader needs, so prefer a synchronous loader when both kinds of API
+/// are used. Configure the resolver before sharing it.
 /// </remarks>
 public class ElasticMappingResolver : IDisposable
 {
@@ -51,15 +53,6 @@ public class ElasticMappingResolver : IDisposable
         _timeProvider = timeProvider ?? TimeProvider.System;
         _logger = logger ?? NullLogger.Instance;
         _cache = new MappingCache(getMappingAsync, BuildMergedProperties, _timeProvider, _logger);
-    }
-
-    private ElasticMappingResolver(Func<TypeMapping?> getMapping, Func<CancellationToken, Task<TypeMapping?>> getMappingAsync,
-        Inferrer? inferrer, ILogger? logger)
-    {
-        _inferrer = inferrer;
-        _timeProvider = TimeProvider.System;
-        _logger = logger ?? NullLogger.Instance;
-        _cache = new MappingCache(getMapping, getMappingAsync, BuildMergedProperties, _timeProvider, _logger);
     }
 
     public ElasticMappingResolver(TypeMapping codeMapping, Inferrer inferrer, Func<TypeMapping?> getMapping, TimeProvider? timeProvider = null, ILogger? logger = null)
@@ -840,8 +833,7 @@ public class ElasticMappingResolver : IDisposable
         mappingBuilder(descriptor);
         return new ElasticMappingResolver(descriptor, client.Infer,
             () => GetServerMapping(client, new GetMappingRequest(Indices.Index<T>()), logger),
-            cancellationToken => GetServerMappingAsync(client, new GetMappingRequest(Indices.Index<T>()), logger, cancellationToken),
-            logger);
+            logger: logger);
     }
 
     public static ElasticMappingResolver Create<T>(Action<TypeMappingDescriptor<T>> mappingBuilder, ElasticsearchClient client, string index, ILogger? logger = null) where T : class
@@ -852,8 +844,7 @@ public class ElasticMappingResolver : IDisposable
         mappingBuilder(descriptor);
         return new ElasticMappingResolver(descriptor, client.Infer,
             () => GetServerMapping(client, new GetMappingRequest(index), logger),
-            cancellationToken => GetServerMappingAsync(client, new GetMappingRequest(index), logger, cancellationToken),
-            logger);
+            logger: logger);
     }
 
     public static ElasticMappingResolver Create<T>(Action<TypeMappingDescriptor<T>> mappingBuilder, Inferrer inferrer, Func<TypeMapping?> getMapping, ILogger? logger = null) where T : class
@@ -879,8 +870,7 @@ public class ElasticMappingResolver : IDisposable
 
         return new ElasticMappingResolver(
             () => GetServerMapping(client, new GetMappingRequest(Indices.Index<T>()), logger),
-            cancellationToken => GetServerMappingAsync(client, new GetMappingRequest(Indices.Index<T>()), logger, cancellationToken),
-            client.Infer, logger);
+            client.Infer, logger: logger);
     }
 
     public static ElasticMappingResolver Create(ElasticsearchClient client, string index, ILogger? logger = null)
@@ -889,8 +879,7 @@ public class ElasticMappingResolver : IDisposable
 
         return new ElasticMappingResolver(
             () => GetServerMapping(client, new GetMappingRequest(index), logger),
-            cancellationToken => GetServerMappingAsync(client, new GetMappingRequest(index), logger, cancellationToken),
-            client.Infer, logger);
+            client.Infer, logger: logger);
     }
 
     public static ElasticMappingResolver Create(Func<TypeMapping?> getMapping, Inferrer? inferrer, ILogger? logger = null)
@@ -906,28 +895,12 @@ public class ElasticMappingResolver : IDisposable
         return new ElasticMappingResolver(getMappingAsync, inferrer, timeProvider, logger);
     }
 
-    private ElasticMappingResolver(TypeMapping codeMapping, Inferrer inferrer, Func<TypeMapping?> getMapping,
-        Func<CancellationToken, Task<TypeMapping?>> getMappingAsync, ILogger? logger)
-        : this(getMapping, getMappingAsync, inferrer, logger)
-    {
-        _codeMapping = codeMapping;
-    }
-
     private static TypeMapping? GetServerMapping(ElasticsearchClient client, GetMappingRequest request, ILogger logger)
     {
         var response = client.Indices.GetMapping(request);
         logger.LogTrace("GetMapping: {Request}", response.GetRequest(false, true));
         return response.Mappings.Values.FirstOrDefault()?.Mappings;
     }
-
-    private static async Task<TypeMapping?> GetServerMappingAsync(ElasticsearchClient client, GetMappingRequest request, ILogger logger,
-        CancellationToken cancellationToken)
-    {
-        var response = await client.Indices.GetMappingAsync(request, cancellationToken).AnyContext();
-        logger.LogTrace("GetMapping: {Request}", response.GetRequest(false, true));
-        return response.Mappings.Values.FirstOrDefault()?.Mappings;
-    }
-
 
     public IDictionary<string, object>? GetPropertyMetadata(IProperty property)
     {

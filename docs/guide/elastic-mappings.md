@@ -409,10 +409,18 @@ They do not merge heterogeneous mappings from rollover aliases or data streams.
 
 ## Custom Mapping Resolver
 
-Use an asynchronous loader when obtaining the mapping requires network I/O. The parser's asynchronous query,
-sort, and aggregation paths await this loader without blocking a request thread. Cancelling one resolver
-lookup cancels only that caller's wait; the shared fetch continues for other callers and is bounded by the
-resolver lifetime and the loader's transport timeout.
+A resolver has one loader, synchronous or asynchronous. The parser's asynchronous query, sort, and aggregation
+paths await either kind without blocking a request thread. Cancelling one resolver lookup cancels only that
+caller's wait; the shared fetch continues for other callers. Give each loader a finite timeout. Disposing the
+resolver releases its callers and cancels an asynchronous loader, but a synchronous loader runs until it returns.
+
+| Loader | Asynchronous lookups | Synchronous lookups |
+| --- | --- | --- |
+| Synchronous (`Create`, `UseMappings`) | Await the load, which runs on its own thread | Load on the calling thread |
+| Asynchronous (`CreateWithAsyncLoader`, `UseMappingsWithAsyncLoader`) | Await the load | Block while the load runs on the thread pool |
+
+Use a synchronous loader if your application also makes synchronous lookups. With an asynchronous loader, many
+synchronous lookups at once can hold every thread pool thread that the load needs, and stall for seconds.
 
 The application owns the resolver, including one created by `UseMappingsWithAsyncLoader`: dispose
 `parser.Configuration.MappingResolver` when the parser is no longer in use. Do not dispose it per request
@@ -430,14 +438,17 @@ var customResolver = ElasticMappingResolver.CreateWithAsyncLoader(
     logger: logger);
 ```
 
-Synchronous loader overloads remain available for compatibility. An asynchronous parser call configured
-with a synchronous loader must invoke that loader synchronously, and an explicit synchronous resolver call
-configured with only an asynchronous loader waits synchronously for it. That compatibility path dispatches
-the single shared load to the thread pool to avoid synchronization-context deadlocks, but the caller still
-blocks. Synchronous `Parse` preserves the caller thread for synchronous visitors; server request paths
-should use the asynchronous resolver and parser APIs.
-The built-in Elasticsearch client factories supply both forms: asynchronous parser paths call
-`Indices.GetMappingAsync`, while synchronous resolver calls retain `Indices.GetMapping`.
+The built-in Elasticsearch client factories use a synchronous loader that calls `Indices.GetMapping`, also for
+asynchronous lookups. If you give the client a custom `HttpMessageHandler`, for example to sign requests, override
+`Send` as well as `SendAsync`, or use `CreateWithAsyncLoader`.
+
+Lookups of either kind that arrive during a load share it. Synchronous `Parse` blocks its caller while a mapping
+loads, and later visitors can then run on another thread. Server request paths should use the asynchronous resolver
+and parser APIs.
+
+A burst of synchronous lookups can still stall while the client has no idle connection, for example right after
+startup, because `HttpClient` opens connections on the thread pool even for synchronous requests. Await the
+asynchronous APIs where you can, or load the mapping with `GetMappingAsync` before taking traffic.
 
 On the default task scheduler, the asynchronous loader starts inline and does not use `Task.Run`. When a
 custom synchronization context or task scheduler is active, only the loader boundary is dispatched to the
@@ -448,7 +459,7 @@ The loaded mapping and its successful field memoization belong to an immutable r
 external cache client is neither required nor used. `RefreshMapping()` remains synchronous because it only
 invalidates that local snapshot and performs no I/O.
 
-For an already synchronous or in-memory source, use the compatibility overload:
+For a synchronous loader, or a mapping that is already in memory, use `Create`:
 
 ```csharp
 var customResolver = ElasticMappingResolver.Create(
