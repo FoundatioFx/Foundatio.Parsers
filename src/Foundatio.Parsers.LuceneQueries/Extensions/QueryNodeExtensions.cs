@@ -257,6 +257,17 @@ public static class QueryNodeExtensions
         node.Data[OperationTypeVisitorKey] = visitor;
     }
 
+    private const string ValidatedKey = "@Validated";
+    internal static bool IsValidated(this TermNode node)
+    {
+        return node.Data.ContainsKey(ValidatedKey);
+    }
+
+    internal static void SetValidated(this TermNode node)
+    {
+        node.Data[ValidatedKey] = true;
+    }
+
     public static string[]? GetDefaultFields(this IQueryNode node, string[]? rootDefaultFields)
     {
         var scopedNode = GetGroupNode(node);

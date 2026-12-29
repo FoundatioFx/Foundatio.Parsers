@@ -39,6 +39,13 @@ public class IncludeVisitor : ChainableMutatingQueryVisitor
         var includes = context.GetValidationResult().ReferencedIncludes;
         includes.Add(node.Term);
 
+        // The expanded aggregations would reach the request without any validation limits applied to them.
+        if (node.IsValidated())
+        {
+            context.AddValidationError($"Aggregation {_includeName} ({node.Term}) must be expanded before validation.");
+            return node;
+        }
+
         var includeStack = context.GetIncludeStack();
         if (includeStack.Contains(node.Term))
         {

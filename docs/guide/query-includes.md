@@ -89,7 +89,7 @@ context.SetIncludeResolver(resolver);
 var aggregations = await parser.BuildAggregationsAsync("date:(created @include:price-range)", context);
 ```
 
-Included aggregations are built at any include priority below 10000, where the aggregations are combined. Keep the default priority unless you have a reason to change it: field resolution runs at 10 and validation at 30, so an include that expands later skips field aliases and limits such as `RestrictedOperations`.
+Included aggregations are built at any include priority below 30, where validation runs. At 30 or higher, an include in an aggregation is a validation error, because limits such as `RestrictedOperations` would not apply to it. Keep the default priority unless you have a reason to change it: field resolution runs at 10, so an include that expands later skips field aliases.
 
 ## Dynamic Include Resolution
 

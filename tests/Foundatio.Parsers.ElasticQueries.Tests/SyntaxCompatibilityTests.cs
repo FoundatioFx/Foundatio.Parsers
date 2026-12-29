@@ -628,6 +628,25 @@ public class SyntaxCompatibilityTests : TestWithLoggingBase
     }
 
     [Theory]
+    [InlineData(15, "restricted from use")]
+    [InlineData(30, "must be expanded before validation")]
+    [InlineData(31, "must be expanded before validation")]
+    public async Task BuildAggregationsAsync_WithRestrictedOperationInNamedInclude_ThrowsAtAnyPriority(int includePriority, string expectedMessage)
+    {
+        // Arrange
+        var options = new QueryValidationOptions();
+        options.RestrictedOperations.Add(AggregationType.Max);
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).SetValidationOptions(options).UseIncludes(_ => "max:price", priority: includePriority));
+        var context = new ElasticQueryVisitorContext().SetIncludeResolver(_ => Task.FromResult<string?>("max:price"));
+
+        // Act
+        var exception = await Assert.ThrowsAsync<QueryValidationException>(() => parser.BuildAggregationsAsync("date:(created @include:saved)", context));
+
+        // Assert
+        Assert.Contains(expectedMessage, Assert.Single(exception.Errors!).Message);
+    }
+
+    [Theory]
     [InlineData(-1, "@include:saved")]
     [InlineData(-1, "date:(created @include:saved)")]
     [InlineData(0, "@include:saved")]
