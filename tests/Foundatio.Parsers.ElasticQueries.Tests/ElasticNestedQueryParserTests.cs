@@ -2178,6 +2178,31 @@ public class ElasticNestedQueryParserTests : ElasticsearchTestBase
     }
 
     [Theory]
+    [InlineData("resellers.name:(amazon) AND resellers.price:(50)", "p4")]
+    [InlineData("resellers:(resellers.name:amazon AND resellers.price:50)", "")]
+    [InlineData("resellers:(resellers.name:ebay AND resellers.price:50)", "p4")]
+    public async Task BuildQueryAsync_WithSeparateFieldGroups_CanMatchDifferentNestedObjects(string text, string expectedNames)
+    {
+        // Arrange
+        // p4 sells through amazon for 40 and through ebay for 50.
+        string index = await CreateResellerIndexAsync();
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseMappings<Product>(Client).UseNested());
+
+        foreach (bool scoring in new[] { true, false })
+        {
+            // Act
+            var query = await parser.BuildQueryAsync(text, new ElasticQueryVisitorContext { UseScoring = scoring });
+            var response = await Client.SearchAsync<Product>(d => d.Indices(index).Query(query), TestCancellationToken);
+            _logger.LogInformation("Scoring {Scoring}: {Request}", scoring, response.GetRequest());
+
+            // Assert
+            Assert.True(response.IsValidResponse, response.DebugInformation);
+            Assert.Equal(0, response.Shards.Failed);
+            Assert.Equal(expectedNames.Split(',', StringSplitOptions.RemoveEmptyEntries), response.Documents.Select(d => d.Name).Order());
+        }
+    }
+
+    [Theory]
     [InlineData("resellers.name:amazon OR resellers.name:ebay", "p1,p2,p4")]
     [InlineData("resellers.name:(amazon AND ebay)", "")]
     [InlineData("resellers.price:(>=20 AND <=40)", "p2,p3,p4")]
