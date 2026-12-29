@@ -102,7 +102,8 @@ public class SqlQueryParser : LuceneQueryParser
     /// <see cref="SqlQueryParserConfiguration.MaxFieldDepth"/>, and this parser caches them for each entity type.
     /// Parsers never share the cache. Replacing a filter or the field depth takes effect on the next call, which
     /// builds the fields again; a context created earlier keeps the fields it was given. A filter runs only when
-    /// the fields are built, so it must always give the same answer for the same property or navigation.
+    /// the fields are built, so it must give the same answer for the same property or navigation for the life of
+    /// the parser. A filter that checks the current user or request is not safe: its first answer is reused.
     /// </remarks>
     public SqlQueryVisitorContext GetContext(IEntityType entityType)
     {
