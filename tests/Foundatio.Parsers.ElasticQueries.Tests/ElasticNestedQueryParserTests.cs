@@ -2281,6 +2281,52 @@ public class ElasticNestedQueryParserTests : ElasticsearchTestBase
         }
     }
 
+    [Theory]
+    [InlineData("parent:(parent.field1:a AND parent.child:(parent.child.field1:x AND parent.child.field4:1))")]
+    [InlineData("parent:(parent.child:(parent.child.field1:x AND parent.child.field4:1) AND parent.field1:(a OR b))")]
+    public async Task BuildQueryAsync_WithChildNestedGroupInsideParentGroup_OpensChildPath(string text)
+    {
+        // Arrange
+        string index = await CreateRandomIndexAsync<MyDeeplyNestedType>(d => d.Properties(p => p
+            .Keyword(e => e.Field1)
+            .Nested("parent", o => o.Properties(p1 => p1
+                .Keyword("field1")
+                .Nested("child", o1 => o1.Properties(p2 => p2
+                    .Keyword("field1")
+                    .IntegerNumber("field4")
+                ))
+            ))
+        ));
+        var indexed = await Client.IndexManyAsync([
+            new MyDeeplyNestedType
+            {
+                Field1 = "same child",
+                Parent = { new MyMiddleNestedType { Field1 = "a", Child = { new MyType { Field1 = "x", Field4 = 1 } } } }
+            },
+            new MyDeeplyNestedType
+            {
+                Field1 = "different children",
+                Parent = { new MyMiddleNestedType { Field1 = "a", Child = { new MyType { Field1 = "x", Field4 = 2 }, new MyType { Field1 = "y", Field4 = 1 } } } }
+            }
+        ], index, TestCancellationToken);
+        Assert.False(indexed.Errors, indexed.DebugInformation);
+        await Client.Indices.RefreshAsync(index, cancellationToken: TestCancellationToken);
+        var parser = new ElasticQueryParser(c => c.SetLoggerFactory(Log).UseMappings<MyDeeplyNestedType>(Client).UseNested());
+
+        foreach (bool scoring in new[] { true, false })
+        {
+            // Act
+            var query = await parser.BuildQueryAsync(text, new ElasticQueryVisitorContext { UseScoring = scoring });
+            var response = await Client.SearchAsync<MyDeeplyNestedType>(d => d.Indices(index).Query(query), TestCancellationToken);
+            _logger.LogInformation("Scoring {Scoring}: {Request}", scoring, response.GetRequest());
+
+            // Assert
+            Assert.True(response.IsValidResponse, response.DebugInformation);
+            Assert.Equal(0, response.Shards.Failed);
+            Assert.Equal("same child", Assert.Single(response.Documents).Field1);
+        }
+    }
+
     [Fact]
     public async Task BuildQueryAsync_WithNestedGroupInsideNestedGroupAndNestedFilter_AppliesFilterToSameNestedObject()
     {
