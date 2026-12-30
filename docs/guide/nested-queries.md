@@ -338,6 +338,25 @@ private async Task HandleNestedFieldNodeAsync(IFieldQueryNode node, IQueryVisito
 
 The `IsInsideNestedGroup` check walks up the parent chain looking for any ancestor `GroupNode` that already has a nested path set, preventing double-wrapping.
 
+**3. Field groups on a nested field** -- `nested.field1:(value1 OR value2)` is a nested group for the path `nested`, exactly like `nested:(...)`. The group opens one `NestedQuery` and the terms inside it query `nested.field1` without opening the path again. For a `keyword` field:
+
+```json
+{
+  "nested": {
+    "path": "nested",
+    "query": {
+      "bool": {
+        "should": [
+          { "term": { "nested.field1": { "value": "value1" } } },
+          { "term": { "nested.field1": { "value": "value2" } } }
+        ],
+        "minimum_should_match": 1
+      }
+    }
+  }
+}
+```
+
 ### How CombineQueriesVisitor Assembles the Final Query
 
 `CombineQueriesVisitor` runs at priority 10000 (after all other visitors). It uses post-order traversal so that child queries are built before the parent combines them:

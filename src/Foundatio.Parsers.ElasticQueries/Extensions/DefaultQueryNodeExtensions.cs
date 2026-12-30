@@ -66,7 +66,7 @@ public static class DefaultQueryNodeExtensions
         {
             var singleQuery = GetSingleFieldQuery(term, defaultFields[0], elasticContext);
             string? nestedPath = NestedPathResolver.GetDeepestNestedPath(defaultFields[0], elasticContext);
-            if (nestedPath is not null)
+            if (nestedPath is not null && !NestedPathResolver.IsInsideNestedGroup(node, nestedPath))
             {
                 Query innerQuery = singleQuery;
                 var filterResolver = GetNestedFilterResolver(elasticContext);
