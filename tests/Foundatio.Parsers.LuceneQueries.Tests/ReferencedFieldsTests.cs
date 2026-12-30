@@ -61,4 +61,22 @@ public class ReferencedFieldsTests : TestWithLoggingBase
         Assert.Contains("field2", fields);
         Assert.Contains("field6", fields);
     }
+
+    [Theory]
+    [InlineData("status:((open OR closed))")]
+    [InlineData("status:(open OR (closed OR pending))")]
+    [InlineData("status:((open OR closed) AND pending)")]
+    public async Task GetReferencedFields_WithParenthesesInsideFieldGroup_ReturnsOnlyGroupField(string query)
+    {
+        // Arrange
+        var parser = new LuceneQueryParser();
+        var result = await parser.ParseAsync(query);
+        Assert.NotNull(result);
+
+        // Act
+        var fields = result.GetReferencedFields();
+
+        // Assert
+        Assert.Equal(["status"], fields);
+    }
 }

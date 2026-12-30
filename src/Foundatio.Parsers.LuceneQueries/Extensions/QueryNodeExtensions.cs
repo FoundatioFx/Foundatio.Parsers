@@ -248,8 +248,14 @@ public static class QueryNodeExtensions
 
     public static string[]? GetDefaultFields(this IQueryNode node, string[]? rootDefaultFields)
     {
-        var scopedNode = GetGroupNode(node);
-        return !String.IsNullOrEmpty(scopedNode?.Field) ? [scopedNode!.Field!] : rootDefaultFields;
+        // Parentheses without a field do not start a new scope: both terms in status:((open OR closed)) resolve to status.
+        for (var scopedNode = GetGroupNode(node); scopedNode is not null; scopedNode = scopedNode.Parent?.GetGroupNode())
+        {
+            if (!String.IsNullOrEmpty(scopedNode.Field))
+                return [scopedNode.Field];
+        }
+
+        return rootDefaultFields;
     }
 
     public static GroupOperator GetOperator(this IQueryNode node, IQueryVisitorContext? context)

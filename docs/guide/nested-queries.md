@@ -150,17 +150,22 @@ The inner `TermNode` has `Field = "field2"`. It does **not** inherit or compose 
 
 ### Default Field Resolution for Fieldless Terms
 
-When a term has no explicit field (e.g., `field1:(value1 value2)`), the `GetDefaultFields()` extension method walks up the parent chain to find the nearest ancestor `GroupNode` that has both `HasParens = true` and a non-empty `Field`:
+When a term has no explicit field (e.g., `field1:(value1 value2)`), the `GetDefaultFields()` extension method walks up the parent chain to find the nearest ancestor `GroupNode` that has both `HasParens = true` and a non-empty `Field`. Parentheses without a field do not stop the walk:
 
 ```csharp
 public static string[] GetDefaultFields(this IQueryNode node, string[] rootDefaultFields)
 {
-    var scopedNode = GetGroupNode(node);
-    return !String.IsNullOrEmpty(scopedNode?.Field) ? [scopedNode.Field] : rootDefaultFields;
+    for (var scopedNode = GetGroupNode(node); scopedNode is not null; scopedNode = scopedNode.Parent?.GetGroupNode())
+    {
+        if (!String.IsNullOrEmpty(scopedNode.Field))
+            return [scopedNode.Field];
+    }
+
+    return rootDefaultFields;
 }
 ```
 
-`GetGroupNode` walks up via `node.Parent` until it finds a qualifying `GroupNode`:
+`GetGroupNode` walks up via `node.Parent` until it finds a parenthesized `GroupNode` or the root:
 
 ```csharp
 public static GroupNode GetGroupNode(this IQueryNode node, bool onlyParensOrRoot = true)
@@ -183,6 +188,7 @@ public static GroupNode GetGroupNode(this IQueryNode node, bool onlyParensOrRoot
 
 This means:
 - `field1:(value1 value2)` -- `value1` and `value2` have no `Field`, so `GetDefaultFields` resolves to `"field1"` from the parent group.
+- `field1:((value1 OR value2) AND value3)` -- the inner parentheses have no `Field`, so the walk continues outward and all three terms resolve to `"field1"`.
 - `field1:(field2:value)` -- the inner term has an explicit `Field = "field2"`, so `GetDefaultFields` is not used; `"field2"` stands on its own.
 
 ### Independent Field Resolution

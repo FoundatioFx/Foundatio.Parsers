@@ -293,6 +293,9 @@ var result = parser.Parse("status:(active OR pending OR review)");
 
 // A quoted multiword value remains one clause in the group
 result = parser.Parse("city:(\"New York\" OR Madison)");
+
+// Parentheses inside the group keep the group's field
+result = parser.Parse("tags:((urgent OR important) AND customer)");
 ```
 
 On an analyzed text field, `"New York"` is a phrase; on a keyword field it is a single literal value. This ordinary field grouping does not perform geographic resolution.

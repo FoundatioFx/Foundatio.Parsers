@@ -164,6 +164,18 @@ Replay affected saved queries and compare document IDs and ranking before upgrad
 
 The required/optional distinction follows [Elasticsearch's Boolean operators](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query) and [bool query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query): mandatory conditions control which documents match, while optional conditions can improve the score of documents that already qualify.
 
+## Upgrading queries that nest parentheses in a field group
+
+The field-group scope fix changes which field an unqualified term searches, without changing public method signatures. Parentheses without a field no longer hide the enclosing field group:
+
+| Query | Previous behavior | Corrected behavior |
+|---|---|---|
+| `status:((open OR closed))` | `open` and `closed` searched the default fields | Both search `status` |
+| `status:(open OR (closed OR pending))` | `closed` and `pending` searched the default fields | All three search `status` |
+| `status:(@include:saved)` | Unqualified terms in the include searched the default fields | They search `status`; terms that name a field keep it |
+
+Validation follows the same rule: these queries no longer list the default fields as referenced fields. Elasticsearch `query_string` resolves nested parentheses the same way. Replay saved queries that nest parentheses or includes inside a field group and compare document IDs before upgrading.
+
 ## Choosing a portable query
 
 Start with explicit fields, explicit Boolean operators and parentheses, leading negation, and `TO` ranges. For a bare Lucene classic consumer, do not send Elasticsearch-specific existence or comparison syntax, and explicitly account for pure-negative queries. For an Elasticsearch consumer, replace `_missing_` with `NOT _exists_` and expand configured includes first.
