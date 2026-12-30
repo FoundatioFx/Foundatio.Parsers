@@ -44,12 +44,37 @@ public class GroupNode : QueryNodeBase, IFieldQueryWithProximityAndBoostNode
 
     public GroupNode CopyTo(GroupNode target)
     {
-        if (Left != null)
-            target.Left = Left.Clone();
+        // A clause list nests one group per clause, so groups are copied in a loop to avoid a stack overflow.
+        var pending = new Stack<(GroupNode Source, GroupNode Target)>();
+        pending.Push((this, target));
+        while (pending.TryPop(out var item))
+        {
+            if (item.Source.Left is not null)
+                item.Target.Left = CopyChild(item.Source.Left);
 
-        if (Right != null)
-            target.Right = Right.Clone();
+            if (item.Source.Right is not null)
+                item.Target.Right = CopyChild(item.Source.Right);
 
+            item.Source.CopyPropertiesTo(item.Target);
+        }
+
+        return target;
+
+        IQueryNode CopyChild(IQueryNode child)
+        {
+            // Derived groups can override Clone.
+            if (child.GetType() != typeof(GroupNode))
+                return child.Clone();
+
+            var copy = new GroupNode();
+            pending.Push(((GroupNode)child, copy));
+
+            return copy;
+        }
+    }
+
+    private void CopyPropertiesTo(GroupNode target)
+    {
         target.Operator = Operator;
         target.HasParens = HasParens;
 
@@ -70,8 +95,6 @@ public class GroupNode : QueryNodeBase, IFieldQueryWithProximityAndBoostNode
 
         foreach (var kvp in Data)
             target.Data.Add(kvp.Key, kvp.Value);
-
-        return target;
     }
 
     public override string ToString()
@@ -81,13 +104,26 @@ public class GroupNode : QueryNodeBase, IFieldQueryWithProximityAndBoostNode
 
     public string ToString(GroupOperator defaultOperator)
     {
-        if (Left == null && Right == null)
-            return String.Empty;
-
         var builder = new StringBuilder();
-        var op = Operator != GroupOperator.Default ? Operator : defaultOperator;
+        var pending = new Stack<(IQueryNode? Node, string? Text)>();
+        pending.Push((this, null));
+        while (pending.TryPop(out var item))
+        {
+            if (item.Node is GroupNode group)
+                group.AppendTo(builder, pending, defaultOperator);
+            else
+                builder.Append(item.Text ?? item.Node?.ToString());
+        }
 
-        if (IsNegated.HasValue && IsNegated.Value)
+        return builder.ToString();
+    }
+
+    private void AppendTo(StringBuilder builder, Stack<(IQueryNode? Node, string? Text)> pending, GroupOperator defaultOperator)
+    {
+        if (Left is null && Right is null)
+            return;
+
+        if (IsNegated is true)
             builder.Append("NOT ");
 
         builder.Append(Prefix);
@@ -96,34 +132,31 @@ public class GroupNode : QueryNodeBase, IFieldQueryWithProximityAndBoostNode
             builder.Append(Field).Append(':');
 
         if (HasParens)
-            builder.Append("(");
+            builder.Append('(');
 
-        if (Left != null)
-            builder.Append(Left is GroupNode ? ((GroupNode)Left).ToString(defaultOperator) : Left.ToString());
+        // The last item pushed is written first, so the rest of the group is pushed in reverse.
+        if (Boost is not null)
+            pending.Push((null, "^" + Boost));
 
-        if (Left != null && Right != null)
-        {
-            if (op == GroupOperator.And)
-                builder.Append(" AND ");
-            else if (op == GroupOperator.Or)
-                builder.Append(" OR ");
-            else if (Right != null)
-                builder.Append(" ");
-        }
-
-        if (Right != null)
-            builder.Append(Right is GroupNode ? ((GroupNode)Right).ToString(defaultOperator) : Right.ToString());
+        if (Proximity is not null)
+            pending.Push((null, "~" + Proximity));
 
         if (HasParens)
-            builder.Append(")");
+            pending.Push((null, ")"));
 
-        if (Proximity != null)
-            builder.Append("~" + Proximity);
+        if (Right is not null)
+            pending.Push((Right, null));
 
-        if (Boost != null)
-            builder.Append("^" + Boost);
+        if (Left is null)
+            return;
 
-        return builder.ToString();
+        if (Right is not null)
+        {
+            var op = Operator is GroupOperator.Default ? defaultOperator : Operator;
+            pending.Push((null, op switch { GroupOperator.And => " AND ", GroupOperator.Or => " OR ", _ => " " }));
+        }
+
+        pending.Push((Left, null));
     }
 
     public override IQueryNode Clone()

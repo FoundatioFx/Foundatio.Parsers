@@ -169,25 +169,28 @@ internal static class RequiredQueryBuilder
     }
 
     /// <summary>Preserves required conditions across implicit operator groups without crossing explicit scopes.</summary>
-    private static async Task<bool> HasRequiredClauseAsync(IQueryNode? node)
+    private static async Task<bool> HasRequiredClauseAsync(IQueryNode root)
     {
-        if (node is not IFieldQueryNode fieldNode || fieldNode.IsExcluded())
-            return false;
-        if (fieldNode.IsRequired())
-            return true;
-        if (node is not GroupNode group)
-            return false;
+        var pending = new Stack<IQueryNode>();
+        pending.Push(root);
+        while (pending.TryPop(out var node))
+        {
+            if (node is not IFieldQueryNode fieldNode || fieldNode.IsExcluded())
+                continue;
+            if (fieldNode.IsRequired())
+                return true;
 
-        bool isImplicit = await IsImplicitGroupAsync(group).AnyContext();
-        if (!isImplicit)
-            return false;
+            // Keep an implicit AND subtree intact, but require it when it contains +.
+            if (node is not GroupNode group || !await IsImplicitGroupAsync(group).AnyContext())
+                continue;
 
-        // Keep an implicit AND subtree intact, but require it when it contains +.
-        bool leftRequired = await HasRequiredClauseAsync(group.Left).AnyContext();
-        if (leftRequired)
-            return true;
+            if (group.Right is not null)
+                pending.Push(group.Right);
+            if (group.Left is not null)
+                pending.Push(group.Left);
+        }
 
-        return await HasRequiredClauseAsync(group.Right).AnyContext();
+        return false;
     }
 
     private sealed class ClauseSet(bool useScoring)

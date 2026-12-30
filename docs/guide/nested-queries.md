@@ -19,7 +19,7 @@ if (Right != null)
     children.Add(Right);
 ```
 
-The base visitor class [`QueryNodeVisitorBase.VisitAsync(GroupNode)`](https://github.com/FoundatioFx/Foundatio.Parsers/blob/main/src/Foundatio.Parsers.LuceneQueries/Visitors/QueryNodeVisitorBase.cs) iterates these children in order:
+The base visitor class [`QueryNodeVisitorBase.VisitAsync(GroupNode)`](https://github.com/FoundatioFx/Foundatio.Parsers/blob/main/src/Foundatio.Parsers.LuceneQueries/Visitors/QueryNodeVisitorBase.cs) iterates these children in order. Without the check that keeps [long queries from overflowing the stack](./custom-visitors#_1-call-base-implementation), it looks like this:
 
 ```csharp
 public virtual async Task VisitAsync(GroupNode node, IQueryVisitorContext context)
@@ -36,7 +36,7 @@ The base implementation does **not** perform any action on the `GroupNode` itsel
 When `node.AcceptAsync(visitor, context)` is called, [`QueryNodeBase.AcceptAsync`](https://github.com/FoundatioFx/Foundatio.Parsers/blob/main/src/Foundatio.Parsers.LuceneQueries/Nodes/QueryNodeBase.cs) dispatches to the visitor's type-specific `VisitAsync` overload based on the node's runtime type:
 
 ```csharp
-// From QueryNodeBase.AcceptAsync
+// From QueryNodeBase.AcceptAsync, without the same stack check
 if (this is GroupNode groupNode)
     return visitor.VisitAsync(groupNode, context);
 

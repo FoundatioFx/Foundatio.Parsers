@@ -115,41 +115,21 @@ public class CombineAggregationsVisitor : ChainableQueryVisitor
     /// </summary>
     private static IEnumerable<IFieldQueryNode> GetLeafFieldNodes(GroupNode node)
     {
-        if (node.Right is GroupNode rightGroup && String.IsNullOrEmpty(rightGroup.Field))
+        var pending = new Stack<IQueryNode?>();
+        PushChildren(node);
+        while (pending.TryPop(out var child))
         {
-            foreach (var descendant in GetLeafFieldNodes(rightGroup))
-                yield return descendant;
-
-            if (node.Left is GroupNode leftGroup && String.IsNullOrEmpty(leftGroup.Field))
-            {
-                foreach (var descendant in GetLeafFieldNodes(leftGroup))
-                    yield return descendant;
-            }
-            else if (node.Left is IFieldQueryNode leftField)
-            {
-                yield return leftField;
-            }
+            if (child is GroupNode group && String.IsNullOrEmpty(group.Field))
+                PushChildren(group);
+            else if (child is IFieldQueryNode field)
+                yield return field;
         }
-        else
-        {
-            if (node.Left is GroupNode leftGroup && String.IsNullOrEmpty(leftGroup.Field))
-            {
-                foreach (var descendant in GetLeafFieldNodes(leftGroup))
-                    yield return descendant;
-            }
-            else if (node.Left is IFieldQueryNode leftField)
-            {
-                yield return leftField;
-            }
 
-            if (node.Right is GroupNode rightGroupWithField)
-            {
-                yield return rightGroupWithField;
-            }
-            else if (node.Right is IFieldQueryNode rightField)
-            {
-                yield return rightField;
-            }
+        void PushChildren(GroupNode group)
+        {
+            bool isRightFirst = group.Right is GroupNode right && String.IsNullOrEmpty(right.Field);
+            pending.Push(isRightFirst ? group.Left : group.Right);
+            pending.Push(isRightFirst ? group.Right : group.Left);
         }
     }
 

@@ -282,7 +282,7 @@ public static class QueryNodeExtensions
             return immediateFields;
 
         var fields = new HashSet<string>();
-        GatherReferencedFields(context, node, fields, 0, currentGroupOnly ? 0 : -1);
+        GatherReferencedFields(context, node, fields, currentGroupOnly ? 0 : -1);
 
         if (!currentGroupOnly)
             node.Data[ReferencedFieldsKey] = fields;
@@ -293,38 +293,44 @@ public static class QueryNodeExtensions
         return fields;
     }
 
-    private static void GatherReferencedFields(IQueryVisitorContext? context, IQueryNode node, HashSet<string> fields, int currentGroupDepth, int maxGroupDepth)
+    private static void GatherReferencedFields(IQueryVisitorContext? context, IQueryNode root, HashSet<string> fields, int maxGroupDepth)
     {
-        if (maxGroupDepth >= 0 && currentGroupDepth >= 0 && currentGroupDepth > maxGroupDepth)
-            return;
-
-        if (node is IFieldQueryNode fieldNode)
+        var pending = new Stack<(IQueryNode Node, int GroupDepth)>();
+        pending.Push((root, 0));
+        while (pending.TryPop(out var item))
         {
-            if (fieldNode.Field != null)
-            {
-                fields.Add(fieldNode.Field);
-            }
-            else if (fieldNode is not GroupNode)
-            {
-                string[]? defaultFields = node.GetDefaultFields(context?.DefaultFields);
-                if (defaultFields == null || defaultFields.Length == 0)
-                    fields.Add("");
-                else
-                    foreach (string defaultField in defaultFields)
-                        fields.Add(defaultField);
-            }
-        }
+            var (node, groupDepth) = item;
+            if (maxGroupDepth >= 0 && groupDepth > maxGroupDepth)
+                continue;
 
-        if (node is GroupNode groupNode)
-        {
+            if (node is IFieldQueryNode fieldNode)
+            {
+                if (fieldNode.Field != null)
+                {
+                    fields.Add(fieldNode.Field);
+                }
+                else if (fieldNode is not GroupNode)
+                {
+                    string[]? defaultFields = node.GetDefaultFields(context?.DefaultFields);
+                    if (defaultFields == null || defaultFields.Length == 0)
+                        fields.Add("");
+                    else
+                        foreach (string defaultField in defaultFields)
+                            fields.Add(defaultField);
+                }
+            }
+
+            if (node is not GroupNode groupNode)
+                continue;
+
             if (groupNode.HasParens)
-                currentGroupDepth++;
-
-            if (groupNode.Left != null)
-                GatherReferencedFields(context, groupNode.Left, fields, currentGroupDepth, maxGroupDepth);
+                groupDepth++;
 
             if (groupNode.Right != null)
-                GatherReferencedFields(context, groupNode.Right, fields, currentGroupDepth, maxGroupDepth);
+                pending.Push((groupNode.Right, groupDepth));
+
+            if (groupNode.Left != null)
+                pending.Push((groupNode.Left, groupDepth));
         }
     }
 }
