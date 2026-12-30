@@ -16,6 +16,8 @@ internal sealed class SqlSyntaxValidationVisitor : ChainableQueryVisitor
             context.AddValidationError("Boost is not supported by SQL queries.");
         if (node.Proximity is not null)
             context.AddValidationError("Proximity is not supported by SQL queries.");
+        if (!String.IsNullOrEmpty(node.Field) && !HasQueryOverride(node))
+            context.AddValidationError($"Field groups are not supported by SQL queries: {node.Field}.");
 
         await base.VisitAsync(node, context).AnyContext();
     }
@@ -51,6 +53,17 @@ internal sealed class SqlSyntaxValidationVisitor : ChainableQueryVisitor
             context.AddValidationError("Boost is not supported by SQL queries.");
         if (node.Proximity is not null)
             context.AddValidationError("Proximity is not supported by SQL queries.");
+    }
+
+    private static bool HasQueryOverride(IQueryNode node)
+    {
+        for (IQueryNode? current = node; current is not null; current = current.Parent)
+        {
+            if (current.GetQuery() is not null)
+                return true;
+        }
+
+        return false;
     }
 
     private static void ValidateField(string fieldName, SqlWildcardKind wildcardKind, ISqlQueryVisitorContext context)
