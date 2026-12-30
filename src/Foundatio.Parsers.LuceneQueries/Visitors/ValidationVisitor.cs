@@ -94,7 +94,7 @@ public class ValidationVisitor : ChainableQueryVisitor
 
         if (!String.IsNullOrEmpty(node.Field))
         {
-            if (node.Field.StartsWith("@"))
+            if (IsIncludeOrAggregationModifier(node, context))
                 return;
 
             var originalField = node.GetOriginalField();
@@ -110,6 +110,23 @@ public class ValidationVisitor : ChainableQueryVisitor
                 foreach (string defaultField in fields)
                     validationResult.ReferencedFields.Add(defaultField);
         }
+    }
+
+    /// <summary>
+    /// A name that starts with <c>@</c> is a field like any other, except in the two forms the library reads itself:
+    /// an <c>@include:name</c> term when the context resolves includes, and an <c>@name:value</c> term in an
+    /// aggregation expression, which modifies the enclosing aggregation (<c>@missing</c>, <c>@offset</c> and so on).
+    /// </summary>
+    private static bool IsIncludeOrAggregationModifier(IFieldQueryNode node, IQueryVisitorContext context)
+    {
+        if (node is not TermNode term || term.Field?.StartsWith("@") is not true)
+            return false;
+
+        if (context.QueryType is QueryTypes.Aggregation)
+            return !term.HasOperationType();
+
+        return term.Field is "@include" && !String.IsNullOrEmpty(term.Term)
+            && context is IQueryVisitorContextWithIncludeResolver { IncludeResolver: not null };
     }
 
     private void AddOperation(QueryValidationResult info, string? operation, string? field)

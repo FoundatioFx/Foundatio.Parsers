@@ -175,6 +175,53 @@ public class SyntaxCompatibilityTests : TestWithLoggingBase
     }
 
     [Theory]
+    [InlineData("@timestamp:[now-1d TO now]", "@timestamp")]
+    [InlineData("@custom:(one)", "@custom")]
+    public async Task BuildQueryAsync_WithAtSignName_RequiresNameInAllowedFields(string query, string name)
+    {
+        // Arrange
+        var parser = new ElasticQueryParser(configuration => configuration
+            .SetLoggerFactory(Log)
+            .UseMappings(_resolver)
+            .AddQueryVisitor(new CustomFilterVisitor()));
+        var listedContext = new ElasticQueryVisitorContext();
+        listedContext.SetValidationOptions(new QueryValidationOptions { AllowedFields = { "keyword", name } });
+        var unlistedContext = new ElasticQueryVisitorContext();
+        unlistedContext.SetValidationOptions(new QueryValidationOptions { AllowedFields = { "keyword" } });
+
+        // Act
+        var listedQuery = await parser.BuildQueryAsync(query, listedContext);
+        var exception = await Assert.ThrowsAsync<QueryValidationException>(() => parser.BuildQueryAsync(query, unlistedContext));
+
+        // Assert
+        Assert.NotNull(listedQuery);
+        Assert.Contains($"Query uses field(s) ({name}) that are not allowed to be used.", exception.Message);
+    }
+
+    [Fact]
+    public async Task BuildQueryAsync_WithSkippedInclude_KeepsTermWithoutReferencingField()
+    {
+        // Arrange
+        var parser = new ElasticQueryParser(configuration => configuration
+            .SetLoggerFactory(Log)
+            .UseMappings(_resolver)
+            .UseIncludes(_ => "keyword:included", (_, _) => true));
+        var context = new ElasticQueryVisitorContext { UseScoring = true };
+        context.SetValidationOptions(new QueryValidationOptions { AllowedFields = { "keyword" } });
+
+        // Act
+        var query = await parser.BuildQueryAsync("@include:saved", context);
+
+        // Assert
+        Assert.True(context.IsValid(), context.GetValidationResult().Message);
+        Assert.Empty(context.GetValidationResult().ReferencedFields);
+        Assert.Empty(context.GetValidationResult().ReferencedIncludes);
+        Assert.NotNull(query.Term);
+        Assert.Equal("@include", query.Term.Field);
+        Assert.Equal("saved", query.Term.Value.ToString());
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task BuildQueryAsync_WithRequiredAndOptionalClauses_PreservesBooleanScope(bool scoring)

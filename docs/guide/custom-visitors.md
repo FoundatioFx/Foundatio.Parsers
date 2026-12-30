@@ -138,6 +138,8 @@ var parser = new ElasticQueryParser(c => c
 var query = await parser.BuildQueryAsync("@custom:(filter)");
 ```
 
+Validation treats `@custom` as a field name. If you set `AllowedFields`, add `@custom` to it. See [Field Names That Start With `@`](./validation#field-names-that-start-with).
+
 ## Visitor with Result
 
 Return a value from traversal:
