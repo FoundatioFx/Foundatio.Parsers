@@ -328,9 +328,9 @@ public static class DefaultQueryNodeExtensions
         string? field = node.UnescapedField;
         if (String.IsNullOrEmpty(field))
         {
-            if (node.Parent is GroupNode parentGroup && !String.IsNullOrEmpty(parentGroup.UnescapedField))
-                field = parentGroup.UnescapedField;
-            else
+            // Only an enclosing field group supplies the field; root default fields do not apply to ranges.
+            field = node.GetDefaultFields(null)?[0].Unescape();
+            if (String.IsNullOrEmpty(field))
                 return null;
         }
 

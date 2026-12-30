@@ -430,6 +430,50 @@ public class TermTranslationTests : TestWithLoggingBase
         Assert.Contains(field, defaultFieldError.Message);
     }
 
+    [Theory]
+    [InlineData("number:(>5 AND <10 AND <8)", "number:>5 AND number:<10 AND number:<8")]
+    [InlineData("number:([1 TO 5] OR [7 TO 9] OR [11 TO 13])", "number:[1 TO 5] OR number:[7 TO 9] OR number:[11 TO 13]")]
+    [InlineData("number:(1 OR >5 OR <0)", "number:1 OR number:>5 OR number:<0")]
+    [InlineData("number:(>=18 AND <=65 AND NOT [30 TO 40])", "number:>=18 AND number:<=65 AND NOT number:[30 TO 40]")]
+    [InlineData("date:([2024-01-01 TO 2024-01-31] OR [2024-03-01 TO 2024-03-31] OR >=2025-01-01)", "date:[2024-01-01 TO 2024-01-31] OR date:[2024-03-01 TO 2024-03-31] OR date:>=2025-01-01")]
+    public async Task BuildQueryAsync_WithThreeClausesInFieldGroup_KeepsEveryRange(string query, string qualifiedQuery)
+    {
+        // Arrange
+        var parser = CreateParser(["text", "otherText"]);
+
+        // Act
+        var result = await parser.BuildQueryAsync(query, new ElasticQueryVisitorContext { UseScoring = true });
+        var qualified = await parser.BuildQueryAsync(qualifiedQuery, new ElasticQueryVisitorContext { UseScoring = true });
+
+        // Assert
+        using var actual = await SerializeQueryAsync(result);
+        using var expected = await SerializeQueryAsync(qualified);
+
+        Assert.Equal(expected.RootElement.GetRawText(), actual.RootElement.GetRawText());
+    }
+
+    [Theory]
+    [InlineData("number:(>5)", "number:>5")]
+    [InlineData("number:(>5 AND <10)", "number:>5 AND number:<10")]
+    [InlineData("number:([1 TO 5] OR [7 TO 9])", "number:[1 TO 5] OR number:[7 TO 9]")]
+    [InlineData("number:([18 TO 30] OR >65)", "number:[18 TO 30] OR number:>65")]
+    [InlineData("date:([2024-01-01 TO 2024-01-31] OR >=2025-01-01)", "date:[2024-01-01 TO 2024-01-31] OR date:>=2025-01-01")]
+    public async Task BuildQueryAsync_WithUpToTwoRangesInFieldGroup_MatchesQualifiedRanges(string query, string qualifiedQuery)
+    {
+        // Arrange
+        var parser = CreateParser(["text", "otherText"]);
+
+        // Act
+        var result = await parser.BuildQueryAsync(query, new ElasticQueryVisitorContext { UseScoring = true });
+        var qualified = await parser.BuildQueryAsync(qualifiedQuery, new ElasticQueryVisitorContext { UseScoring = true });
+
+        // Assert
+        using var actual = await SerializeQueryAsync(result);
+        using var expected = await SerializeQueryAsync(qualified);
+
+        Assert.Equal(expected.RootElement.GetRawText(), actual.RootElement.GetRawText());
+    }
+
     [Fact]
     public async Task BuildQueryAsync_WithBoost_UsesInvariantCulture()
     {

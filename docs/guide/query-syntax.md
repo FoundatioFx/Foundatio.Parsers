@@ -164,6 +164,20 @@ result = parser.Parse("price:<=100");
 
 These comparison forms are supported by Elasticsearch `query_string`, but are not classic Lucene range syntax. Use the bracketed equivalents for a bare Lucene classic consumer.
 
+### Ranges in a Field Group
+
+A [field group](#field-grouping) applies its field to ranges and comparisons as well as terms:
+
+```csharp
+// Between 18 and 30, or over 65
+var result = parser.Parse("age:([18 TO 30] OR >65)");
+
+// Any number of clauses
+result = parser.Parse("age:(>=18 AND <=65 AND NOT [30 TO 40])");
+```
+
+The default Elasticsearch query builder emits one range query on `age` for each range in the group.
+
 ### Date-range Time Zones
 
 On a mapped Elasticsearch `date` or `date_nanos` field, a caret suffix supplies a range time zone:
