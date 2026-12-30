@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Elastic.Clients.Elasticsearch.Aggregations;
 using Elastic.Clients.Elasticsearch.QueryDsl;
 
@@ -94,6 +95,9 @@ public class AggregationMap
     {
         if (map?.Value is null)
             return null;
+
+        // Each nested aggregation is one call deeper, and a stack overflow can't be caught.
+        RuntimeHelpers.EnsureSufficientExecutionStack();
 
         var aggregation = map.Value switch
         {
