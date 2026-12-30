@@ -103,6 +103,11 @@ public class SqlQueryParserTests : TestWithLoggingBase
     [InlineData("field:>=5", "field >= 5")]
     [InlineData("field:<5", "field < 5")]
     [InlineData("field:<=5", "field <= 5")]
+    [InlineData("field:[1 TO *]", "field >= 1")]
+    [InlineData("field:{1 TO *}", "field > 1")]
+    [InlineData("field:[* TO 5]", "field <= 5")]
+    [InlineData("field:{* TO 5}", "field < 5")]
+    [InlineData("field:[* TO *]", "field != null")]
     // [InlineData("date:>now")]
     // [InlineData("date:<now")]
     // [InlineData("_exists_:title")]
@@ -432,6 +437,54 @@ public class SqlQueryParserTests : TestWithLoggingBase
         }.AsQueryable().Where(parser.ParsingConfig, query).Select(record => record.Id).ToList();
 
         Assert.Equal([1, 2], results);
+    }
+
+    [Theory]
+    [InlineData("Salary:[1 TO *]", "Salary >= 1", "WHERE [e].[Salary] >= 1")]
+    [InlineData("Salary:{1 TO *}", "Salary > 1", "WHERE [e].[Salary] > 1")]
+    [InlineData("Salary:[* TO 5]", "Salary <= 5", "WHERE [e].[Salary] <= 5")]
+    [InlineData("Salary:{* TO 5}", "Salary < 5", "WHERE [e].[Salary] < 5")]
+    [InlineData("-Salary:[1 TO *]", "!(Salary >= 1)", "WHERE [e].[Salary] < 1")]
+    [InlineData("Created:[2024-01-01 TO *]", "Created >= DateTime.Parse(\"2024-01-01\")", "WHERE [e].[Created] >= '2024-01-01T00:00:00.0000000'")]
+    [InlineData("Birthday:[* TO 2024-12-31]", "Birthday <= DateOnly.Parse(\"2024-12-31\")", "WHERE [e].[Birthday] <= '2024-12-31'")]
+    [InlineData("CurrentCompany.Id:[1 TO *]", "CurrentCompany.Id >= 1", "[c].[Id] >= 1")]
+    [InlineData("Companies.Id:[1 TO *]", "Companies.Any(Id >= 1)", "[c0].[Id] >= 1")]
+    [InlineData("CurrentCompanyId:[* TO *]", "CurrentCompanyId != null", "WHERE [e].[CurrentCompanyId] IS NOT NULL")]
+    [InlineData("-CurrentCompanyId:[* TO *]", "CurrentCompanyId == null", "WHERE [e].[CurrentCompanyId] IS NULL")]
+    [InlineData("Companies.Location:[* TO *]", "Companies.Any(Location != null)", "[c0].[Location] IS NOT NULL")]
+    public async Task ToDynamicLinqAsync_WithOpenRangeEnd_LeavesThatEndUnbounded(string query, string expectedPredicate, string expectedSql)
+    {
+        // Arrange
+        using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>()
+            .UseSqlServer()
+            .Options);
+        var parser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log));
+
+        // Act
+        var result = await parser.ValidateAsync(query, parser.GetContext(db.Employees.EntityType));
+        string predicate = await parser.ToDynamicLinqAsync(query, parser.GetContext(db.Employees.EntityType));
+        string sql = db.Employees.Where(parser.ParsingConfig, predicate).ToQueryString();
+
+        // Assert
+        Assert.True(result.IsValid, result.Message);
+        Assert.Equal(expectedPredicate, predicate);
+        Assert.Contains(expectedSql, sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ToDynamicLinqAsync_WithQuotedStarRangeEnd_KeepsLiteralValue()
+    {
+        // Arrange
+        using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>()
+            .UseSqlServer()
+            .Options);
+        var parser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log));
+
+        // Act
+        string predicate = await parser.ToDynamicLinqAsync("FullName:[\"*\" TO \"b\"]", parser.GetContext(db.Employees.EntityType));
+
+        // Assert
+        Assert.Equal("(FullName >= \"*\" AND FullName <= \"b\")", predicate);
     }
 
     [Theory]
