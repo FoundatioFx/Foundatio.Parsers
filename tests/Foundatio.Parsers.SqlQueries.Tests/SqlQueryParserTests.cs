@@ -813,6 +813,51 @@ public class SqlQueryParserTests : TestWithLoggingBase
         Assert.Equal(expected, result);
     }
 
+    [Theory]
+    [InlineData("CurrentCompany.Name", "Companies.Name")]
+    [InlineData("Companies.Name", "CurrentCompany.Name")]
+    [InlineData("currentcompany.name", "Companies.Name")]
+    public async Task ToDynamicLinqAsync_WithSameNamedDefaultFieldLeaves_SearchesBothPaths(string first, string second)
+    {
+        var parser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log).SetDefaultFields([first, second, first, first.ToUpperInvariant()]));
+        using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>().UseSqlServer().Options);
+        Employee[] employees =
+        [
+            new() { Id = 1, CurrentCompany = new() { Name = "Acme" }, Companies = [new() { Name = "Other" }] },
+            new() { Id = 2, CurrentCompany = new() { Name = "Other" }, Companies = [new() { Name = "Acme" }] },
+            new() { Id = 3, CurrentCompany = new() { Name = "Other" }, Companies = [new() { Name = "Elsewhere" }] }
+        ];
+
+        string predicate = await parser.ToDynamicLinqAsync("Acme", parser.GetContext(db.Employees.EntityType));
+        var ids = employees.AsQueryable().Where(parser.ParsingConfig, predicate).AsEnumerable().Select(e => e.Id).ToArray();
+        string sql = db.Employees.Where(parser.ParsingConfig, predicate).ToQueryString();
+
+        Assert.Equal([1, 2], ids);
+        Assert.Equal(1, predicate.Split("CurrentCompany.Name").Length - 1);
+        Assert.Equal(1, predicate.Split("Companies.Any(").Length - 1);
+        Assert.Contains("WHERE", sql, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("HomeAddress.City", "WorkAddress.City")]
+    [InlineData("WorkAddress.City", "HomeAddress.City")]
+    public async Task ToDynamicLinqAsync_WithSameNamedReferenceLeaves_SearchesBothPaths(string first, string second)
+    {
+        var parser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log).SetDefaultFields([first, second]));
+        var home = new EntityFieldInfo { Name = "HomeAddress", FullName = "HomeAddress", IsNavigation = true };
+        var work = new EntityFieldInfo { Name = "WorkAddress", FullName = "WorkAddress", IsNavigation = true };
+        var context = new SqlQueryVisitorContext
+        {
+            Fields = [home, work,
+                new EntityFieldInfo { Name = "City", FullName = "HomeAddress.City", Parent = home },
+                new EntityFieldInfo { Name = "City", FullName = "WorkAddress.City", Parent = work }]
+        };
+
+        string predicate = await parser.ToDynamicLinqAsync("Berlin", context);
+
+        Assert.Equal($"(({first}.StartsWith(\"Berlin\")) OR ({second}.StartsWith(\"Berlin\")))", predicate);
+    }
+
     [Fact]
     public async Task CanUseCollectionDefaultFields()
     {
