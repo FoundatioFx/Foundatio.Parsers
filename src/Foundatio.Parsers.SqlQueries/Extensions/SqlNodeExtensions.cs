@@ -12,6 +12,10 @@ namespace Foundatio.Parsers.SqlQueries.Extensions;
 
 public static class SqlNodeExtensions
 {
+    private static readonly IEqualityComparer<EntityFieldInfo> DefaultFieldComparer = EqualityComparer<EntityFieldInfo>.Create(
+        (left, right) => String.Equals(left?.FullName, right?.FullName, StringComparison.OrdinalIgnoreCase),
+        field => StringComparer.OrdinalIgnoreCase.GetHashCode(field.FullName ?? String.Empty));
+
     public static string ToDynamicLinqString(this GroupNode node, ISqlQueryVisitorContext context)
     {
         // support overriding the generated query
@@ -200,7 +204,7 @@ public static class SqlNodeExtensions
             }
 
             string literalTerm = SqlWildcardPattern.GetLiteral(node, SqlWildcardKind.None);
-            var fieldTerms = new Dictionary<EntityFieldInfo, SearchTerm>();
+            var fieldTerms = new Dictionary<EntityFieldInfo, SearchTerm>(DefaultFieldComparer);
             foreach (string df in context.DefaultFields)
             {
                 var fieldInfo = GetFieldInfo(context.Fields, df);
