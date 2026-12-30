@@ -29,6 +29,9 @@ public class ValidationVisitor : ChainableQueryVisitor
 
     public override void Visit(TermNode node, IQueryVisitorContext context)
     {
+        if (node.GetOperationTypeVisitor() is not null)
+            node.SetValidated();
+
         var validationResult = context.GetValidationResult();
         AddField(validationResult, node, context);
         AddOperation(validationResult, node.GetOperationType(), node.Field);

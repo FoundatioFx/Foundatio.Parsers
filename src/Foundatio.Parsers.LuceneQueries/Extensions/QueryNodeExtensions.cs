@@ -246,6 +246,28 @@ public static class QueryNodeExtensions
             node.Data[OperationTypeKey] = operationType;
     }
 
+    private const string OperationTypeVisitorKey = "@OperationTypeVisitor";
+    internal static AssignOperationTypeVisitor? GetOperationTypeVisitor(this TermNode node)
+    {
+        return node.Data.TryGetValue(OperationTypeVisitorKey, out object? value) ? value as AssignOperationTypeVisitor : null;
+    }
+
+    internal static void SetOperationTypeVisitor(this TermNode node, AssignOperationTypeVisitor visitor)
+    {
+        node.Data[OperationTypeVisitorKey] = visitor;
+    }
+
+    private const string ValidatedKey = "@Validated";
+    internal static bool IsValidated(this TermNode node)
+    {
+        return node.Data.ContainsKey(ValidatedKey);
+    }
+
+    internal static void SetValidated(this TermNode node)
+    {
+        node.Data[ValidatedKey] = true;
+    }
+
     public static string[]? GetDefaultFields(this IQueryNode node, string[]? rootDefaultFields)
     {
         var scopedNode = GetGroupNode(node);
