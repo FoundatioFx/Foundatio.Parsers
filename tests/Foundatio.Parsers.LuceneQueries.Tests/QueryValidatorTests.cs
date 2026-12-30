@@ -360,6 +360,26 @@ public class QueryValidatorTests : TestWithLoggingBase
     }
 
     [Theory]
+    [InlineData("terms:(status @include:active)")]
+    [InlineData("terms:(status @exclude:/b.*/ @include:/a.*/)")]
+    [InlineData("tophits:(_ @include:title)")]
+    public async Task ValidateAggregationsAsync_WithIncludeModifierAndIncludeResolver_DoesNotResolveInclude(string aggregations)
+    {
+        // Arrange
+        IncludeResolver includeResolver = _ => Task.FromResult<string?>(null);
+
+        // Act
+        var result = await QueryValidator.ValidateAggregationsAsync(aggregations, context: new QueryVisitorContext().SetIncludeResolver(includeResolver));
+        var throwingResult = await QueryValidator.ValidateAggregationsAndThrowAsync(aggregations, context: new QueryVisitorContext().SetIncludeResolver(includeResolver));
+
+        // Assert
+        Assert.True(result.IsValid, result.Message);
+        Assert.Empty(result.ReferencedIncludes);
+        Assert.True(throwingResult.IsValid, throwingResult.Message);
+        Assert.Empty(throwingResult.ReferencedIncludes);
+    }
+
+    [Theory]
     [InlineData("!field:value")]
     [InlineData("NOT field:value")]
     [InlineData("field:(!value)")]
