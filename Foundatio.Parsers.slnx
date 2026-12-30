@@ -8,6 +8,9 @@
     <File Path="README.md" />
     <File Path="tests/Directory.Build.props" />
   </Folder>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/Foundatio.Parsers.Benchmarks/Foundatio.Parsers.Benchmarks.csproj" />
+  </Folder>
   <Project Path="src/Foundatio.Parsers.ElasticQueries/Foundatio.Parsers.ElasticQueries.csproj" />
   <Project Path="src/Foundatio.Parsers.LuceneQueries/Foundatio.Parsers.LuceneQueries.csproj" />
   <Project Path="src/Foundatio.Parsers.SqlQueries/Foundatio.Parsers.SqlQueries.csproj" />

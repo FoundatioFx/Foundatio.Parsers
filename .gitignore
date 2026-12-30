@@ -18,6 +18,9 @@ docs/.vitepress/cache/
 # MSTest test Results
 [Tt]est[Rr]esult*/
 
+# Benchmark results
+BenchmarkDotNet.Artifacts/
+
 # ReSharper is a .NET coding add-in
 _ReSharper*/
 *.[Rr]e[Ss]harper
