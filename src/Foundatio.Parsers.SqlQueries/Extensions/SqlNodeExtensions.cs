@@ -199,7 +199,13 @@ public static class SqlNodeExtensions
                 return builder.ToString();
             }
 
-            string literalTerm = SqlWildcardPattern.GetLiteral(node, SqlWildcardKind.None);
+            string literalTerm = SqlWildcardPattern.GetLiteral(node, wildcardKind);
+            var defaultSearchOperator = wildcardKind switch
+            {
+                SqlWildcardKind.Prefix => SqlSearchOperator.StartsWith,
+                SqlWildcardKind.Contains => SqlSearchOperator.Contains,
+                _ => context.DefaultSearchOperator
+            };
             var fieldTerms = new Dictionary<EntityFieldInfo, SearchTerm>();
             foreach (string df in context.DefaultFields)
             {
@@ -210,12 +216,15 @@ public static class SqlNodeExtensions
                     {
                         FieldInfo = fieldInfo,
                         Term = literalTerm,
-                        Operator = context.DefaultSearchOperator
+                        Operator = defaultSearchOperator
                     };
                     fieldTerms[fieldInfo] = searchTerm;
                 }
 
-                context.SearchTokenizer?.Invoke(searchTerm);
+                // A lone star has no text to tokenize
+                if (literalTerm.Length > 0 || wildcardKind is SqlWildcardKind.None)
+                    context.SearchTokenizer?.Invoke(searchTerm);
+
                 if (searchTerm.Tokens == null)
                     searchTerm.Tokens = [searchTerm.Term];
                 else
