@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Foundatio.Parsers.LuceneQueries.Extensions;
 using Foundatio.Parsers.LuceneQueries.Nodes;
 using Foundatio.Parsers.LuceneQueries.Visitors;
+using Foundatio.Parsers.SqlQueries.Extensions;
 using Foundatio.Parsers.SqlQueries.Visitors;
 using Foundatio.Xunit;
 using Microsoft.EntityFrameworkCore;
@@ -128,6 +129,178 @@ public class SqlQueryParserTests : TestWithLoggingBase
     public Task ValidQueries(string query, string expected)
     {
         return ParseAndValidateQuery(query, expected, true);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public async Task ToDynamicLinqAsync_WithEmptyQuery_ReturnsEmptyFilter(string query)
+    {
+        // Arrange
+        using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>()
+            .UseSqlServer()
+            .Options);
+        var parser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log));
+
+        // Act
+        var result = await parser.ValidateAsync(query, parser.GetContext(db.Employees.EntityType));
+        string predicate = await parser.ToDynamicLinqAsync(query, parser.GetContext(db.Employees.EntityType));
+
+        // Assert
+        Assert.True(result.IsValid, result.Message);
+        Assert.Empty(predicate);
+    }
+
+    [Theory]
+    [InlineData("john", true)]
+    [InlineData("john", false)]
+    [InlineData("-john Salary:1", true)]
+    public async Task ToDynamicLinqAsync_WithFieldlessTermAndDefaultFields_SearchesDefaultFields(string query, bool setOnParser)
+    {
+        // Arrange
+        using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>()
+            .UseSqlServer()
+            .Options);
+        var parser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log));
+        if (setOnParser)
+            parser.Configuration.SetDefaultFields(["FullName"]);
+
+        SqlQueryVisitorContext CreateContext()
+        {
+            var context = parser.GetContext(db.Employees.EntityType);
+            if (!setOnParser)
+                context.DefaultFields = ["FullName"];
+
+            return context;
+        }
+
+        // Act
+        var result = await parser.ValidateAsync(query, CreateContext());
+        string predicate = await parser.ToDynamicLinqAsync(query, CreateContext());
+
+        // Assert
+        Assert.True(result.IsValid, result.Message);
+        Assert.Contains("FullName.StartsWith(\"john\")", predicate);
+    }
+
+    [Theory]
+    [InlineData("john")]
+    [InlineData("john Salary:1")]
+    public async Task ToDynamicLinqAsync_WithFieldlessTermAndVisitorQuery_UsesVisitorQuery(string query)
+    {
+        // Arrange
+        using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>()
+            .UseSqlServer()
+            .Options);
+        var parser = new SqlQueryParser(configuration => configuration
+            .SetLoggerFactory(Log)
+            .AddQueryVisitor(new FieldlessTermQueryVisitor()));
+
+        // Act
+        var result = await parser.ValidateAsync(query, parser.GetContext(db.Employees.EntityType));
+        string predicate = await parser.ToDynamicLinqAsync(query, parser.GetContext(db.Employees.EntityType));
+
+        // Assert
+        Assert.True(result.IsValid, result.Message);
+        Assert.StartsWith("Title = \"john\"", predicate);
+    }
+
+    private sealed class FieldlessTermQueryVisitor : ChainableQueryVisitor
+    {
+        public override void Visit(TermNode node, IQueryVisitorContext context)
+        {
+            if (String.IsNullOrEmpty(node.Field))
+                node.SetQuery($"Title = \"{node.Term}\"");
+        }
+    }
+
+    [Theory]
+    [InlineData("FullName:(john OR jane)")]
+    [InlineData("FullName:(john OR [1 TO 5]) Salary:1")]
+    public async Task ToDynamicLinqAsync_WithFieldlessClauseInGroupWithVisitorQuery_UsesVisitorQuery(string query)
+    {
+        // Arrange
+        using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>()
+            .UseSqlServer()
+            .Options);
+        var parser = new SqlQueryParser(configuration => configuration
+            .SetLoggerFactory(Log)
+            .AddQueryVisitor(new FieldGroupQueryVisitor()));
+
+        // Act
+        var result = await parser.ValidateAsync(query, parser.GetContext(db.Employees.EntityType));
+        string predicate = await parser.ToDynamicLinqAsync(query, parser.GetContext(db.Employees.EntityType));
+
+        // Assert
+        Assert.True(result.IsValid, result.Message);
+        Assert.StartsWith("FullName != null", predicate);
+    }
+
+    private sealed class FieldGroupQueryVisitor : ChainableQueryVisitor
+    {
+        public override Task VisitAsync(GroupNode node, IQueryVisitorContext context)
+        {
+            if (String.IsNullOrEmpty(node.Field))
+                return base.VisitAsync(node, context);
+
+            node.SetQuery($"{node.Field} != null");
+            return Task.CompletedTask;
+        }
+    }
+
+    [Theory]
+    [InlineData("john")]
+    [InlineData("+john")]
+    [InlineData("-john")]
+    [InlineData("NOT john")]
+    [InlineData("\"john smith\"")]
+    [InlineData("john*")]
+    [InlineData("(john)")]
+    [InlineData("john smith")]
+    [InlineData("john AND Salary:1")]
+    [InlineData("Salary:1 OR john")]
+    public async Task ToDynamicLinqAsync_WithFieldlessTermAndNoDefaultFields_ThrowsInsteadOfReturningEmptyFilter(string query)
+    {
+        // Arrange
+        using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>()
+            .UseSqlServer()
+            .Options);
+        var parser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log));
+
+        // Act
+        var result = await parser.ValidateAsync(query, parser.GetContext(db.Employees.EntityType));
+        var error = await Assert.ThrowsAsync<ValidationException>(() =>
+            parser.ToDynamicLinqAsync(query, parser.GetContext(db.Employees.EntityType)));
+
+        // Assert
+        Assert.False(result.IsValid);
+        Assert.All(result.ValidationErrors, validationError =>
+            Assert.Equal("Field or DefaultFields is required for term queries.", validationError.Message));
+        Assert.Contains("Field or DefaultFields is required for term queries.", error.Message);
+    }
+
+    [Theory]
+    [InlineData("[1 TO 5]")]
+    [InlineData(">5")]
+    [InlineData("-[1 TO 5]")]
+    [InlineData("Salary:1 AND [1 TO 5]")]
+    public async Task ToDynamicLinqAsync_WithFieldlessRange_ThrowsValidationException(string query)
+    {
+        // Arrange
+        using var db = new SampleContext(new DbContextOptionsBuilder<SampleContext>()
+            .UseSqlServer()
+            .Options);
+        var parser = new SqlQueryParser(configuration => configuration.SetLoggerFactory(Log).SetDefaultFields(["Salary"]));
+
+        // Act
+        var result = await parser.ValidateAsync(query, parser.GetContext(db.Employees.EntityType));
+        var error = await Assert.ThrowsAsync<ValidationException>(() =>
+            parser.ToDynamicLinqAsync(query, parser.GetContext(db.Employees.EntityType)));
+
+        // Assert
+        Assert.False(result.IsValid);
+        Assert.Equal("Field is required for term range queries.", Assert.Single(result.ValidationErrors).Message);
+        Assert.Contains("Field is required for term range queries.", error.Message);
     }
 
     [Theory]
