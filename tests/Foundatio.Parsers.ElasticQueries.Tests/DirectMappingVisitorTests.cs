@@ -36,6 +36,7 @@ public class DirectMappingVisitorTests
             unexpectedLoad.TrySetResult();
             return releaseUnexpectedLoad.Task;
         }
+
         var context = new ElasticQueryVisitorContext { MappingResolver = resolver, QueryType = QueryTypes.Query };
         IQueryNode node = nodeType switch
         {

@@ -446,6 +446,7 @@ public static class DefaultAggregationNodeExtensions
                     {
                         termsAggregation.Exclude = (termsAggregation.Exclude ?? new TermsExclude([])).AddValue(termNode.UnescapedTerm);
                     }
+
                     break;
                 case "@include":
                     if (termNode.UnescapedTerm is null)
@@ -459,6 +460,7 @@ public static class DefaultAggregationNodeExtensions
                     {
                         termsAggregation.Include = (termsAggregation.Include ?? new TermsInclude([])).AddValue(termNode.UnescapedTerm);
                     }
+
                     break;
                 case "@missing":
                     termsAggregation.Missing = termNode.UnescapedTerm; break;

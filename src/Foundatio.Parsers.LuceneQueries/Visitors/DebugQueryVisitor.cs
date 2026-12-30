@@ -126,6 +126,7 @@ public class DebugQueryVisitor : QueryNodeVisitorWithResultBase<string>
                 _writer.WriteLine(kvp.Value.ToString());
             }
         }
+
         _writer.Indent--;
     }
 
