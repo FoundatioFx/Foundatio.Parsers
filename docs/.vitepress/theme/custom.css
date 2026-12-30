@@ -1,0 +1,4 @@
+/* Mermaid sizes label boxes outside .vp-doc, so its 28px paragraph line height would clip them. */
+.mermaid foreignObject p {
+    line-height: inherit;
+}
