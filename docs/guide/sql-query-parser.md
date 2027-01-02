@@ -283,27 +283,41 @@ var parser = new SqlQueryParser(c => c
 "created:>now-2w"
 // Generates: Created > DateTime.UtcNow.AddDays(-14)
 
+// Operations apply from left to right
+"created:>now-1d-2h"
+// Generates: Created > DateTime.UtcNow.AddDays(-1).AddHours(-2)
+
 // Date ranges
 "created:[now-30d TO now]"
 // Generates: (Created >= ... AND Created <= ...)
+
+// Rounding: the last four days, without today
+"created:[now/d-4d TO now/d}"
+// Generates: (Created >= DateTime(..., DateTimeKind.Utc) AND Created < DateTime(..., DateTimeKind.Utc))
 ```
 
-Relative dates support `now` with a single `+N` or `-N` offset. `DateTime` fields accept the `y`, `M`, `w`, `d`, `h`/`H`, `m`, and `s` units; `DateOnly` fields accept `y`, `M`, `w`, and `d`. Rounding (`/d`) and chained operations are not supported.
+Relative dates start with `now`, followed by any number of `+N`, `-N`, and `/` (rounding) operations. `DateTime` fields accept the `y`, `M`, `w`, `d`, `h`/`H`, `m`, and `s` units; `DateOnly` fields accept `y`, `M`, `w`, and `d`. Anything else after `now` throws a `NotSupportedException`.
+
+Rounding follows Elasticsearch:
+
+- `>=` and `<` round down to the start of the period. `>` and `<=` round up to its end.
+- A single value covers the whole period, so `created:now/d` matches all of today.
+- Weeks start on Monday.
+
+A date with rounding is calculated when the query is generated, so generate the query each time you run it. Days start at midnight in the time zone of `now`, which is UTC unless you change it with a custom parser.
 
 ### Custom Date Parsing
 
+A date parser receives either `now` or the date from the query, and returns a Dynamic LINQ expression. Operations such as `-1d/d` apply to the expression it returns for `now`. For example, if the database stores local times:
+
 ```csharp
 var parser = new SqlQueryParser(c => c
-    .SetDateTimeParser(value => {
-        if (value.StartsWith("now"))
-            return ParseDateMath(value).ToString("O");
-        return DateTime.Parse(value).ToString("O");
-    })
-    .SetDateOnlyParser(value => {
-        if (value.StartsWith("now"))
-            return DateOnly.FromDateTime(ParseDateMath(value)).ToString("O");
-        return DateOnly.Parse(value).ToString("O");
-    }));
+    .SetDateTimeParser(value => value.Equals("now", StringComparison.OrdinalIgnoreCase)
+        ? "DateTime.Now"
+        : SqlQueryParserConfiguration.DefaultTimeParser(value))
+    .SetDateOnlyParser(value => value.Equals("now", StringComparison.OrdinalIgnoreCase)
+        ? "DateOnly.FromDateTime(DateTime.Now)"
+        : SqlQueryParserConfiguration.DefaultOnlyParser(value)));
 ```
 
 ## Validation

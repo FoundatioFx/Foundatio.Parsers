@@ -1,7 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Linq;
 using System.Text;
 using Foundatio.Parsers.LuceneQueries.Extensions;
@@ -348,11 +347,26 @@ public static class SqlNodeExtensions
 
         if (searchOperator is SqlSearchOperator.Equals)
         {
+            string literal = SqlWildcardPattern.GetLiteral(node, wildcardKind);
+
             builder.Append(scopePrefix);
-            builder.Append(argumentPrefix);
-            builder.Append(field.Name);
-            builder.Append(" = ");
-            AppendField(builder, field, SqlWildcardPattern.GetLiteral(node, wildcardKind), context);
+            if ((field.IsDate || field.IsDateOnly) && SqlDateMath.HasRounding(literal.Trim()))
+            {
+                // A rounded date covers its whole period, as in Elasticsearch.
+                builder.Append("(").Append(argumentPrefix).Append(field.Name).Append(" >= ");
+                AppendField(builder, field, literal, context, isUpperLimit: false);
+                builder.Append(" AND ").Append(argumentPrefix).Append(field.Name).Append(" <= ");
+                AppendField(builder, field, literal, context, isUpperLimit: true);
+                builder.Append(")");
+            }
+            else
+            {
+                builder.Append(argumentPrefix);
+                builder.Append(field.Name);
+                builder.Append(" = ");
+                AppendField(builder, field, literal, context);
+            }
+
             builder.Append(fieldSuffix);
         }
         else if (searchOperator is SqlSearchOperator.Contains)
@@ -446,7 +460,7 @@ public static class SqlNodeExtensions
             builder.Append(argumentPrefix);
             builder.Append(field.Name);
             builder.Append(node.MinInclusive is true ? " >= " : " > ");
-            AppendField(builder, field, node.Min, context);
+            AppendField(builder, field, node.Min, context, isUpperLimit: node.MinInclusive is not true);
             builder.Append(fieldSuffix);
         }
 
@@ -459,7 +473,7 @@ public static class SqlNodeExtensions
             builder.Append(argumentPrefix);
             builder.Append(field.Name);
             builder.Append(node.MaxInclusive is true ? " <= " : " < ");
-            AppendField(builder, field, node.Max, context);
+            AppendField(builder, field, node.Max, context, isUpperLimit: node.MaxInclusive is true);
             builder.Append(fieldSuffix);
         }
 
@@ -554,7 +568,7 @@ public static class SqlNodeExtensions
         }
     }
 
-    private static void AppendField(StringBuilder builder, EntityFieldInfo field, string term, ISqlQueryVisitorContext context)
+    private static void AppendField(StringBuilder builder, EntityFieldInfo field, string term, ISqlQueryVisitorContext context, bool? isUpperLimit = null)
     {
         if (field == null)
             return;
@@ -567,31 +581,10 @@ public static class SqlNodeExtensions
         {
             term = term.Trim();
 
-            if (term.StartsWith("now", StringComparison.OrdinalIgnoreCase))
+            if (SqlDateMath.IsRelative(term))
             {
-                builder.Append(context.DateTimeParser != null ? context.DateTimeParser("now") : "DateTime.UtcNow");
-
-                if (term.Length == 3)
-                    return;
-
-                builder.Append(".");
-
-                string method = term[^1..] switch
-                {
-                    "y" => "AddYears",
-                    "M" => "AddMonths",
-                    "w" => "AddDays",
-                    "d" => "AddDays",
-                    "h" => "AddHours",
-                    "H" => "AddHours",
-                    "m" => "AddMinutes",
-                    "s" => "AddSeconds",
-                    _ => throw new NotSupportedException("Invalid date operation.")
-                };
-
-                bool subtract = term.Substring(3, 1) == "-";
-
-                builder.Append(method).Append("(").Append(subtract ? "-" : "").Append(GetDateMathAmount(term)).Append(")");
+                string now = context.DateTimeParser != null ? context.DateTimeParser("now") : "DateTime.UtcNow";
+                builder.Append(SqlDateMath.ToDynamicLinq(term, now, isDateOnly: false, isUpperLimit));
             }
             else
             {
@@ -610,29 +603,10 @@ public static class SqlNodeExtensions
         {
             term = term.Trim();
 
-            if (term.StartsWith("now", StringComparison.OrdinalIgnoreCase))
+            if (SqlDateMath.IsRelative(term))
             {
-                builder.Append(context.DateOnlyParser != null
-                    ? context.DateOnlyParser("now")
-                    : "DateOnly.FromDateTime(DateTime.UtcNow)");
-
-                if (term.Length == 3)
-                    return;
-
-                builder.Append(".");
-
-                string method = term[^1..] switch
-                {
-                    "y" => "AddYears",
-                    "M" => "AddMonths",
-                    "w" => "AddDays",
-                    "d" => "AddDays",
-                    _ => throw new NotSupportedException("Invalid date operation.")
-                };
-
-                bool subtract = term.Substring(3, 1) == "-";
-
-                builder.Append(method).Append("(").Append(subtract ? "-" : "").Append(GetDateMathAmount(term)).Append(")");
+                string now = context.DateOnlyParser != null ? context.DateOnlyParser("now") : "DateOnly.FromDateTime(DateTime.UtcNow)";
+                builder.Append(SqlDateMath.ToDynamicLinq(term, now, isDateOnly: true, isUpperLimit));
             }
             else
             {
@@ -649,16 +623,6 @@ public static class SqlNodeExtensions
         }
         else
             AppendStringLiteral(builder, term);
-    }
-
-    private static string GetDateMathAmount(string term)
-    {
-        string amount = term.Substring(4, term.Length - 5);
-        if (term[^1] != 'w')
-            return amount;
-
-        long days = checked(Int64.Parse(amount, NumberStyles.None, CultureInfo.InvariantCulture) * 7);
-        return days.ToString(CultureInfo.InvariantCulture);
     }
 
     private static void AppendLike(StringBuilder builder, EntityFieldInfo field, string pattern)

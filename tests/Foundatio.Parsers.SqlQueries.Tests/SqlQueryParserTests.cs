@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 using System.Linq;
 using System.Linq.Dynamic.Core;
 using System.Threading.Tasks;
@@ -789,6 +790,192 @@ public class SqlQueryParserTests : TestWithLoggingBase
         sql = await parser.ToDynamicLinqAsync("birthday:<now+3w", context);
         sqlActual = db.Employees.Where(sql).ToQueryString();
         Assert.Equal(sqlExpected, sqlActual);
+
+        sqlExpected = db.Employees.Where(e => e.Created > DateTime.UtcNow.AddDays(-1).AddHours(-2)).ToQueryString();
+        sql = await parser.ToDynamicLinqAsync("created:>now-1d-2h", context);
+        sqlActual = db.Employees.Where(sql).ToQueryString();
+        Assert.Equal(sqlExpected, sqlActual);
+
+        sql = await parser.ToDynamicLinqAsync("created:[now/d-4d TO now/d+4d} birthday:<now/y-1d", context);
+        Assert.Equal(2, await db.Employees.Where(sql).CountAsync(TestContext.Current.CancellationToken));
+        sql = await parser.ToDynamicLinqAsync("created:<now/d-4d OR birthday:now/M", context);
+        Assert.Equal(0, await db.Employees.Where(sql).CountAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
+    [InlineData("created:>now-1d-2h", "Created > DateTime.UtcNow.AddDays(-1).AddHours(-2)")]
+    [InlineData("created:<=now+1M-1w+30m", "Created <= DateTime.UtcNow.AddMonths(1).AddDays(-7).AddMinutes(30)")]
+    [InlineData("created:>now-d", "Created > DateTime.UtcNow.AddDays(-1)")]
+    [InlineData("birthday:<now-1y+2w", "Birthday < DateOnly.FromDateTime(DateTime.UtcNow).AddYears(-1).AddDays(14)")]
+    public async Task ToDynamicLinqAsync_WithSeveralDateOperations_AppliesFromLeftToRight(string query, string expected)
+    {
+        var parser = new SqlQueryParser();
+
+        string result = await parser.ToDynamicLinqAsync(query, CreateDateContext());
+
+        Assert.Equal(expected, result);
+    }
+
+    // The expected bounds are the ones Elasticsearch 8.19.22 and 9.5.4 use for gte and lte, which are precise to the millisecond.
+    [Theory]
+    [InlineData("now/y", "2024-01-01T00:00:00Z", "2024-12-31T23:59:59.9999999Z")]
+    [InlineData("now/M", "2024-06-01T00:00:00Z", "2024-06-30T23:59:59.9999999Z")]
+    [InlineData("now/w", "2024-06-10T00:00:00Z", "2024-06-16T23:59:59.9999999Z")]
+    [InlineData("now/d", "2024-06-15T00:00:00Z", "2024-06-15T23:59:59.9999999Z")]
+    [InlineData("now/h", "2024-06-15T14:00:00Z", "2024-06-15T14:59:59.9999999Z")]
+    [InlineData("now/m", "2024-06-15T14:30:00Z", "2024-06-15T14:30:59.9999999Z")]
+    [InlineData("now/s", "2024-06-15T14:30:45Z", "2024-06-15T14:30:45.9999999Z")]
+    [InlineData("now-1d/d", "2024-06-14T00:00:00Z", "2024-06-14T23:59:59.9999999Z")]
+    [InlineData("now/d-4d", "2024-06-11T00:00:00Z", "2024-06-11T23:59:59.9999999Z")]
+    [InlineData("now/d+1d", "2024-06-16T00:00:00Z", "2024-06-16T23:59:59.9999999Z")]
+    [InlineData("now/M-1M", "2024-05-01T00:00:00Z", "2024-05-30T23:59:59.9999999Z")]
+    [InlineData("now/M+1M", "2024-07-01T00:00:00Z", "2024-07-30T23:59:59.9999999Z")]
+    [InlineData("now/w-1w", "2024-06-03T00:00:00Z", "2024-06-09T23:59:59.9999999Z")]
+    [InlineData("now/y+1M", "2024-02-01T00:00:00Z", "2025-01-31T23:59:59.9999999Z")]
+    [InlineData("now/h-30m", "2024-06-15T13:30:00Z", "2024-06-15T14:29:59.9999999Z")]
+    [InlineData("now+1h/d+2m", "2024-06-15T00:02:00Z", "2024-06-16T00:01:59.9999999Z")]
+    [InlineData("now/M/w", "2024-05-27T00:00:00Z", "2024-06-30T23:59:59.9999999Z")]
+    public async Task ToDynamicLinqAsync_WithDateRounding_MatchesElasticsearchBounds(string expression, string expectedLowerLimit, string expectedUpperLimit)
+    {
+        // Arrange
+        var parser = CreateParserWithFixedClock();
+        string lowerLimit = ToLiteral(expectedLowerLimit);
+        string upperLimit = ToLiteral(expectedUpperLimit);
+
+        // Act
+        string inclusiveMin = await parser.ToDynamicLinqAsync($"created:[{expression} TO {expression}}}", CreateDateContext());
+        string exclusiveMin = await parser.ToDynamicLinqAsync($"created:{{{expression} TO {expression}]", CreateDateContext());
+        string term = await parser.ToDynamicLinqAsync($"created:{expression}", CreateDateContext());
+        string excludedTerm = await parser.ToDynamicLinqAsync($"-created:{expression}", CreateDateContext());
+
+        // Assert
+        Assert.Equal($"(Created >= {lowerLimit} AND Created < {lowerLimit})", inclusiveMin);
+        Assert.Equal($"(Created > {upperLimit} AND Created <= {upperLimit})", exclusiveMin);
+        Assert.Equal($"(Created >= {lowerLimit} AND Created <= {upperLimit})", term);
+        Assert.Equal($"!({term})", excludedTerm);
+
+        static string ToLiteral(string date) => $"DateTime({DateTimeOffset.Parse(date, CultureInfo.InvariantCulture).UtcTicks}, DateTimeKind.Utc)";
+    }
+
+    [Theory]
+    [InlineData("birthday:>=now/M", "Birthday >= DateOnly(2024, 6, 1)")]
+    [InlineData("birthday:<=now/M", "Birthday <= DateOnly(2024, 6, 30)")]
+    [InlineData("birthday:<=now/M-1M", "Birthday <= DateOnly(2024, 5, 30)")]
+    [InlineData("birthday:[now/d-4d TO now/d+1d}", "(Birthday >= DateOnly(2024, 6, 11) AND Birthday < DateOnly(2024, 6, 16))")]
+    [InlineData("birthday:now/w", "(Birthday >= DateOnly(2024, 6, 10) AND Birthday <= DateOnly(2024, 6, 16))")]
+    public async Task ToDynamicLinqAsync_WithDateOnlyRounding_UsesWholeDays(string query, string expected)
+    {
+        string result = await CreateParserWithFixedClock().ToDynamicLinqAsync(query, CreateDateContext());
+
+        Assert.Equal(expected, result);
+    }
+
+    [Theory]
+    [InlineData("created:>now-26h", "1,2")]
+    [InlineData("created:>now-1d-2h", "1,2")]
+    [InlineData("created:now/d", "1")]
+    [InlineData("-created:now/d", "2,3,4")]
+    [InlineData("created:[now/d-4d TO now/d}", "2,3")]
+    [InlineData("created:<now/d-4d", "4")]
+    public async Task ToDynamicLinqAsync_WithDateMath_MatchesExpectedEmployees(string query, string expectedIds)
+    {
+        // Arrange
+        Employee[] employees =
+        [
+            new() { Id = 1, Created = new DateTime(2024, 6, 15, 0, 0, 0, DateTimeKind.Utc) },
+            new() { Id = 2, Created = new DateTime(2024, 6, 14, 23, 59, 59, DateTimeKind.Utc) },
+            new() { Id = 3, Created = new DateTime(2024, 6, 11, 0, 0, 0, DateTimeKind.Utc) },
+            new() { Id = 4, Created = new DateTime(2024, 6, 10, 23, 59, 59, DateTimeKind.Utc) }
+        ];
+
+        // Act
+        string expression = await CreateParserWithFixedClock().ToDynamicLinqAsync(query, CreateDateContext());
+        var matches = employees.AsQueryable().Where(expression).AsEnumerable().Select(e => e.Id);
+
+        // Assert
+        Assert.Equal(expectedIds, String.Join(",", matches));
+    }
+
+    [Theory]
+    [InlineData("dataValues.dateValue:now/d", "1")]
+    [InlineData("-dataValues.dateValue:now/d", "2")]
+    public async Task ToDynamicLinqAsync_WithDateRoundingInCollection_MatchesSingleItem(string query, string expectedIds)
+    {
+        // Arrange
+        var yesterday = new DataValue { DateValue = new DateTime(2024, 6, 14, 12, 0, 0, DateTimeKind.Utc) };
+        var today = new DataValue { DateValue = new DateTime(2024, 6, 15, 12, 0, 0, DateTimeKind.Utc) };
+        var tomorrow = new DataValue { DateValue = new DateTime(2024, 6, 16, 12, 0, 0, DateTimeKind.Utc) };
+        Employee[] employees =
+        [
+            new() { Id = 1, DataValues = [yesterday, today] },
+            new() { Id = 2, DataValues = [yesterday, tomorrow] }
+        ];
+        var context = new SqlQueryVisitorContext
+        {
+            Fields =
+            [
+                new EntityFieldInfo
+                {
+                    Name = "DateValue",
+                    FullName = "dataValues.dateValue",
+                    IsDate = true,
+                    Parent = new EntityFieldInfo { Name = "DataValues", FullName = "dataValues", IsCollection = true }
+                }
+            ]
+        };
+
+        // Act
+        string expression = await CreateParserWithFixedClock().ToDynamicLinqAsync(query, context);
+        var matches = employees.AsQueryable().Where(expression).AsEnumerable().Select(e => e.Id);
+
+        // Assert
+        Assert.Equal(expectedIds, String.Join(",", matches));
+    }
+
+    [Theory]
+    [InlineData("created:>now/2d")]
+    [InlineData("created:>now-1.5d")]
+    [InlineData("created:>now--1d")]
+    [InlineData("created:>now+1D")]
+    [InlineData("created:>now/d+")]
+    [InlineData("created:now/d*")]
+    [InlineData("created:nowhere")]
+    [InlineData("birthday:>now-1h")]
+    [InlineData("birthday:>now/h")]
+    public Task ToDynamicLinqAsync_WithInvalidDateMath_ThrowsNotSupportedException(string query)
+    {
+        var parser = new SqlQueryParser();
+
+        return Assert.ThrowsAsync<NotSupportedException>(() => parser.ToDynamicLinqAsync(query, CreateDateContext()));
+    }
+
+    [Fact]
+    public Task ToDynamicLinqAsync_WithDateRoundingOnDefaultField_ThrowsNotSupportedException()
+    {
+        var parser = new SqlQueryParser(c => c.SetDefaultFields(["created"], SqlSearchOperator.Equals));
+
+        return Assert.ThrowsAsync<NotSupportedException>(() => parser.ToDynamicLinqAsync("now/d", CreateDateContext()));
+    }
+
+    private static SqlQueryParser CreateParserWithFixedClock()
+    {
+        var now = new DateTime(2024, 6, 15, 14, 30, 45, 123, DateTimeKind.Utc);
+        string expression = $"DateTime({now.Ticks}, DateTimeKind.Utc)";
+        return new SqlQueryParser(c => c
+            .SetDateTimeParser(_ => expression)
+            .SetDateOnlyParser(_ => $"DateOnly.FromDateTime({expression})"));
+    }
+
+    private static SqlQueryVisitorContext CreateDateContext()
+    {
+        return new SqlQueryVisitorContext
+        {
+            Fields =
+            [
+                new EntityFieldInfo { Name = "Created", FullName = "created", IsDate = true },
+                new EntityFieldInfo { Name = "Birthday", FullName = "birthday", IsDateOnly = true }
+            ]
+        };
     }
 
     [Theory]
