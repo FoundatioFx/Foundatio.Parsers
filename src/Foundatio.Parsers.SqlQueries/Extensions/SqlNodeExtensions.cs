@@ -333,22 +333,6 @@ public static class SqlNodeExtensions
             return builder.ToString();
         }
 
-        string literal = SqlWildcardPattern.GetLiteral(node, wildcardKind).Trim();
-        if ((field.IsDate || field.IsDateOnly) && SqlDateMath.HasRounding(literal))
-        {
-            // A rounded date covers its whole period, as in Elasticsearch.
-            return new TermRangeNode
-            {
-                Field = node.Field,
-                IsNegated = node.IsNegated,
-                Prefix = node.Prefix,
-                Min = literal,
-                MinInclusive = true,
-                Max = literal,
-                MaxInclusive = true
-            }.ToDynamicLinqString(context);
-        }
-
         var (fieldPrefix, fieldSuffix) = field.GetFieldPrefixAndSuffix();
         var (scopePrefix, argumentPrefix) = SplitFieldPrefix(field, fieldPrefix);
         var searchOperator = wildcardKind switch
@@ -363,11 +347,26 @@ public static class SqlNodeExtensions
 
         if (searchOperator is SqlSearchOperator.Equals)
         {
+            string literal = SqlWildcardPattern.GetLiteral(node, wildcardKind);
+
             builder.Append(scopePrefix);
-            builder.Append(argumentPrefix);
-            builder.Append(field.Name);
-            builder.Append(" = ");
-            AppendField(builder, field, SqlWildcardPattern.GetLiteral(node, wildcardKind), context);
+            if ((field.IsDate || field.IsDateOnly) && SqlDateMath.HasRounding(literal.Trim()))
+            {
+                // A rounded date covers its whole period, as in Elasticsearch.
+                builder.Append("(").Append(argumentPrefix).Append(field.Name).Append(" >= ");
+                AppendField(builder, field, literal, context, isUpperLimit: false);
+                builder.Append(" AND ").Append(argumentPrefix).Append(field.Name).Append(" <= ");
+                AppendField(builder, field, literal, context, isUpperLimit: true);
+                builder.Append(")");
+            }
+            else
+            {
+                builder.Append(argumentPrefix);
+                builder.Append(field.Name);
+                builder.Append(" = ");
+                AppendField(builder, field, literal, context);
+            }
+
             builder.Append(fieldSuffix);
         }
         else if (searchOperator is SqlSearchOperator.Contains)

@@ -852,7 +852,7 @@ public class SqlQueryParserTests : TestWithLoggingBase
         Assert.Equal($"(Created >= {lowerLimit} AND Created < {lowerLimit})", inclusiveMin);
         Assert.Equal($"(Created > {upperLimit} AND Created <= {upperLimit})", exclusiveMin);
         Assert.Equal($"(Created >= {lowerLimit} AND Created <= {upperLimit})", term);
-        Assert.Equal($"!{term}", excludedTerm);
+        Assert.Equal($"!({term})", excludedTerm);
 
         static string ToLiteral(string date) => $"DateTime({DateTimeOffset.Parse(date, CultureInfo.InvariantCulture).UtcTicks}, DateTimeKind.Utc)";
     }
@@ -897,11 +897,48 @@ public class SqlQueryParserTests : TestWithLoggingBase
     }
 
     [Theory]
+    [InlineData("dataValues.dateValue:now/d", "1")]
+    [InlineData("-dataValues.dateValue:now/d", "2")]
+    public async Task ToDynamicLinqAsync_WithDateRoundingInCollection_MatchesSingleItem(string query, string expectedIds)
+    {
+        // Arrange
+        var yesterday = new DataValue { DateValue = new DateTime(2024, 6, 14, 12, 0, 0, DateTimeKind.Utc) };
+        var today = new DataValue { DateValue = new DateTime(2024, 6, 15, 12, 0, 0, DateTimeKind.Utc) };
+        var tomorrow = new DataValue { DateValue = new DateTime(2024, 6, 16, 12, 0, 0, DateTimeKind.Utc) };
+        Employee[] employees =
+        [
+            new() { Id = 1, DataValues = [yesterday, today] },
+            new() { Id = 2, DataValues = [yesterday, tomorrow] }
+        ];
+        var context = new SqlQueryVisitorContext
+        {
+            Fields =
+            [
+                new EntityFieldInfo
+                {
+                    Name = "DateValue",
+                    FullName = "dataValues.dateValue",
+                    IsDate = true,
+                    Parent = new EntityFieldInfo { Name = "DataValues", FullName = "dataValues", IsCollection = true }
+                }
+            ]
+        };
+
+        // Act
+        string expression = await CreateParserWithFixedClock().ToDynamicLinqAsync(query, context);
+        var matches = employees.AsQueryable().Where(expression).AsEnumerable().Select(e => e.Id);
+
+        // Assert
+        Assert.Equal(expectedIds, String.Join(",", matches));
+    }
+
+    [Theory]
     [InlineData("created:>now/2d")]
     [InlineData("created:>now-1.5d")]
     [InlineData("created:>now--1d")]
     [InlineData("created:>now+1D")]
     [InlineData("created:>now/d+")]
+    [InlineData("created:now/d*")]
     [InlineData("created:nowhere")]
     [InlineData("birthday:>now-1h")]
     [InlineData("birthday:>now/h")]

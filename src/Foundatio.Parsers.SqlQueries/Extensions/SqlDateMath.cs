@@ -28,7 +28,7 @@ internal static partial class SqlDateMath
             throw new NotSupportedException("Invalid date operation.");
 
         if (HasRounding(term))
-            return Evaluate(operations, now, isDateOnly, isUpperLimit ?? throw new NotSupportedException("Date rounding is only supported for a date field."));
+            return Evaluate(operations, now, isDateOnly, isUpperLimit ?? throw new NotSupportedException("Date rounding is not supported in this query."));
 
         var builder = new StringBuilder(now);
         foreach (string operation in operations)
